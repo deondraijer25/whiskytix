@@ -116,3 +116,33 @@ export async function generateQrPngDataUrl(data: QrTicketData, width = 300): Pro
     },
   });
 }
+
+/**
+ * Generates a raw QR PNG DataURL (used for legacy FooEvents tickets where QR encodes the 10-digit ticket ID directly)
+ */
+export async function generateRawQrPngDataUrl(rawValue: string, width = 300): Promise<string> {
+  return await QRCode.toDataURL(rawValue.trim(), {
+    errorCorrectionLevel: 'M',
+    margin: 1,
+    width,
+    color: {
+      dark: '#000000FF',
+      light: '#FFFFFFFF',
+    },
+  });
+}
+
+/**
+ * Generates a raw QR SVG string (used for legacy FooEvents tickets)
+ */
+export async function generateRawQrSvg(rawValue: string): Promise<string> {
+  return await QRCode.toString(rawValue.trim(), {
+    type: 'svg',
+    errorCorrectionLevel: 'M',
+    margin: 1,
+    color: {
+      dark: '#000000FF',
+      light: '#FFFFFFFF',
+    },
+  });
+}
