@@ -278,9 +278,36 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
                 const effectiveSold = sold + reservedById;
 
                 if (matchedCatalogItem.isSoldOut || (cap > 0 && effectiveSold + reqItem.quantity > cap)) {
+                  const catLower = String(reqItem.category || matchedCatalogItem.rawCategory || matchedCatalogItem.category || '').toLowerCase();
+                  const isEntreeTicket = !catLower || catLower === 'entree' || catLower === 'ticket';
+                  const titleLower = String(reqItem.title || matchedCatalogItem.title || '').toLowerCase();
+                  const isVipSession = titleLower.includes('vip');
+                  const now = new Date();
+                  const withinIwsDeadline = isVipSession
+                    ? now < new Date('2027-03-01T00:00:00')
+                    : now <= new Date('2027-10-29T23:59:59');
+                  const isValidatedIwsMember = Boolean(validatedIwsCheck && validatedIwsCheck.isIwsMember);
+
+                  if (isEntreeTicket && isValidatedIwsMember && withinIwsDeadline) {
+                    if (reqItem.quantity <= 1) {
+                      // Gevalideerd IWS-lid mag exclusief 1 eigen ticket bestellen op een uitverkochte entree-sessie
+                      continue;
+                    }
+                    return {
+                      soldOutError: {
+                        error: `"${reqItem.title}" is uitverkocht voor reguliere verkoop. Als IWS-lid kunt u exclusief maximaal 1 ticket voor uzelf bestellen.`,
+                        code: 'SOLD_OUT',
+                        ticketTypeId: reqItem.ticketTypeId,
+                        remaining: 1,
+                      },
+                    };
+                  }
+
                   const remaining = Math.max(0, cap - effectiveSold);
                   const msg = remaining === 0
-                    ? `Helaas! "${reqItem.title}" is zojuist uitverkocht.`
+                    ? (isEntreeTicket && withinIwsDeadline
+                        ? `Helaas! "${reqItem.title}" is uitverkocht voor reguliere verkoop. Bent u IWS-lid? Voer dan uw lidnummer in om exclusief uw eigen ticket te bestellen.`
+                        : `Helaas! "${reqItem.title}" is zojuist uitverkocht.`)
                     : `Voor "${reqItem.title}" zijn nog slechts ${remaining} ticket(s) beschikbaar (u probeert er ${reqItem.quantity} te bestellen).`;
                   return { soldOutError: { error: msg, code: 'SOLD_OUT', ticketTypeId: reqItem.ticketTypeId, remaining } };
                 }

@@ -4,6 +4,8 @@
  * Met In-Flight Request Deduplicatie & In-Memory Atomic Sold Updates voor piekbelasting (Zondagnacht 00:00).
  */
 
+import { queryClient, checkDbConnection } from '../../db/index.js';
+
 export interface LiveCatalogItem {
   id: string;
   city: 'gent' | 'denhaag' | 'amsterdam';
@@ -256,10 +258,36 @@ export class GhlCatalogService {
       throw new Error('Geen records ontvangen uit Leadfabriek CRM Custom Objects');
     }
 
+    // Haal realtime betaalde ticketaantallen op uit Whiskytix PostgreSQL zodat /api/catalog
+    // altijd 100% synchroon loopt met de werkelijke verkoop (ook als GHL achterloopt).
+    const dbPaidByTicketId = new Map<string, number>();
+    try {
+      const dbStatus = await checkDbConnection();
+      if (dbStatus.ok) {
+        const rows = await queryClient`
+          SELECT oi.ticket_type_id, SUM(oi.quantity)::int AS sold_qty
+          FROM order_items oi
+          JOIN orders o ON o.id = oi.order_id
+          WHERE o.status = 'paid'
+            AND oi.ticket_type_id IS NOT NULL
+          GROUP BY oi.ticket_type_id
+        `;
+        for (const row of rows) {
+          if (row.ticket_type_id) {
+            dbPaidByTicketId.set(String(row.ticket_type_id), Number(row.sold_qty) || 0);
+          }
+        }
+      }
+    } catch (dbErr: any) {
+      console.warn('[GHL Catalog] Kon betaalde aantallen uit DB niet ophalen, val terug op GHL sold:', dbErr?.message || dbErr);
+    }
+
     const parsedItems: LiveCatalogItem[] = records.map((r: any) => {
       const p = r.properties || r;
       const capacity = parseInt(p.capacity, 10) || 0;
-      const sold = parseInt(p.sold, 10) || 0;
+      const ghlSold = parseInt(p.sold, 10) || 0;
+      const dbSold = r.id ? (dbPaidByTicketId.get(String(r.id)) || 0) : 0;
+      const sold = Math.max(ghlSold, dbSold);
       const isSoldOut = parseGhlBoolean(p.is_sold_out) || (capacity > 0 && sold >= capacity);
 
       const rawCity = p.festival_city || p.festival_slug || p.city || 'gent';
@@ -390,7 +418,7 @@ export class GhlCatalogService {
       properties.capacity = Math.round(updates.capacity);
     }
     if (typeof updates.isSoldOut === 'boolean') {
-      properties.is_sold_out = updates.isSoldOut;
+      properties.is_sold_out = updates.isSoldOut ? 'ja' : 'nee';
       properties.status_badge = updates.isSoldOut ? 'sold-out' : 'none';
     }
 
@@ -421,9 +449,10 @@ export class GhlCatalogService {
       const item = inMemoryCache.items.find((it) => it.id === ticketRecordId);
       if (item) {
         if (typeof properties.capacity === 'number') item.capacity = properties.capacity;
-        if (typeof properties.is_sold_out === 'boolean') {
-          item.isSoldOut = properties.is_sold_out;
-          item.statusText = properties.is_sold_out ? 'Uitverkocht' : undefined;
+        if (typeof properties.is_sold_out === 'string') {
+          const soldOutBool = properties.is_sold_out === 'ja';
+          item.isSoldOut = soldOutBool;
+          item.statusText = soldOutBool ? 'Uitverkocht' : undefined;
         }
         inMemoryCache.stats = calculateCityStats(inMemoryCache.items);
       }
@@ -432,7 +461,7 @@ export class GhlCatalogService {
     return {
       success: true,
       capacity: properties.capacity,
-      isSoldOut: properties.is_sold_out,
+      isSoldOut: typeof updates.isSoldOut === 'boolean' ? updates.isSoldOut : undefined,
     };
   }
 
