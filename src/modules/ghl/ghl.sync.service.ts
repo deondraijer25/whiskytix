@@ -347,7 +347,7 @@ export class GhlSyncService {
         const deltaToApply = pendingSoldDeltas.get(ticketRecordId) || 0;
         pendingSoldDeltas.set(ticketRecordId, 0);
 
-        const recordUrl = `${GHL_API_BASE}/objects/${GHL_TICKETS_OBJECT_KEY}/records/${ticketRecordId}`;
+        const recordUrl = `${GHL_API_BASE}/objects/${GHL_TICKETS_OBJECT_KEY}/records/${encodeURIComponent(ticketRecordId)}?locationId=${encodeURIComponent(GHL_LOCATION_ID)}`;
         let knownState = inMemorySoldTotals.get(ticketRecordId);
 
         // Haal altijd de meest actuele stand uit GHL op zodat parallelle Vercel instances elkaar nooit overschrijven
@@ -390,7 +390,7 @@ export class GhlSyncService {
         const patchPayload = {
           properties: {
             sold: newSold,
-            ...(isSoldOut ? { is_sold_out: true, status_badge: 'sold-out' } : {}),
+            ...(isSoldOut ? { is_sold_out: 'ja', status_badge: 'sold-out' } : {}),
           },
         };
 
