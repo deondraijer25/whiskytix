@@ -10,8 +10,8 @@ import bcrypt from 'bcryptjs';
 import { checkDbConnection, db } from './db/index.js';
 import * as schema from './db/schema.js';
 import { eq } from 'drizzle-orm';
-import { generateTicketPdf, generateTicketsBundlePdf, type TicketPdfOptions } from './modules/tickets/pdf.service.js';
-import { generateQrSvg, generateQrPngDataUrl } from './modules/tickets/qr.service.js';
+import { generateTicketPdf, generateTicketsBundlePdf, isLegacyFooEventsTicket, type TicketPdfOptions } from './modules/tickets/pdf.service.js';
+import { generateQrSvg, generateQrPngDataUrl, generateRawQrSvg, generateRawQrPngDataUrl } from './modules/tickets/qr.service.js';
 import { registerCheckoutRoutes } from './modules/checkout/checkout.routes.js';
 import { registerCatalogRoutes } from './modules/catalog/catalog.routes.js';
 import { registerConscriboRoutes } from './modules/conscribo/conscribo.routes.js';
@@ -547,12 +547,15 @@ export async function buildServer(): Promise<FastifyInstance> {
     const rawSessionTitle = query.title || ticket?.sessionTitle || (order?.items && order.items[0]?.title) || 'VIP SESSIE - VRIJDAG';
     const cleanSessionTitle = rawSessionTitle.replace(/\s*(?:1[0-9]|2[0-3]):[0-5][0-9]\s*-\s*(?:1[0-9]|2[0-3]):[0-5][0-9]\s*(?:uur)?/gi, '').trim();
 
-    const svg = await generateQrSvg({
-      ticketCode: formattedCode,
-      cityName: resolvedCity,
-      sessionTitle: cleanSessionTitle,
-      attendeeName: resolvedAttendeeName,
-    });
+    const isLegacy = isLegacyFooEventsTicket(resolvedCity, order?.orderNumber || query.orderNumber, cleanCode);
+    const svg = isLegacy
+      ? await generateRawQrSvg(cleanCode.replace(/^#+/, ''))
+      : await generateQrSvg({
+          ticketCode: formattedCode,
+          cityName: resolvedCity,
+          sessionTitle: cleanSessionTitle,
+          attendeeName: resolvedAttendeeName,
+        });
 
     reply.header('Content-Type', 'image/svg+xml; charset=utf-8');
     reply.header('Cache-Control', 'public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800');
@@ -584,12 +587,15 @@ export async function buildServer(): Promise<FastifyInstance> {
     const rawSessionTitle = query.title || ticket?.sessionTitle || (order?.items && order.items[0]?.title) || 'VIP SESSIE - VRIJDAG';
     const cleanSessionTitle = rawSessionTitle.replace(/\s*(?:1[0-9]|2[0-3]):[0-5][0-9]\s*-\s*(?:1[0-9]|2[0-3]):[0-5][0-9]\s*(?:uur)?/gi, '').trim();
 
-    const dataUrl = await generateQrPngDataUrl({
-      ticketCode: formattedCode,
-      cityName: resolvedCity,
-      sessionTitle: cleanSessionTitle,
-      attendeeName: resolvedAttendeeName,
-    }, 400);
+    const isLegacy = isLegacyFooEventsTicket(resolvedCity, order?.orderNumber || query.orderNumber, cleanCode);
+    const dataUrl = isLegacy
+      ? await generateRawQrPngDataUrl(cleanCode.replace(/^#+/, ''), 400)
+      : await generateQrPngDataUrl({
+          ticketCode: formattedCode,
+          cityName: resolvedCity,
+          sessionTitle: cleanSessionTitle,
+          attendeeName: resolvedAttendeeName,
+        }, 400);
 
     const base64Data = dataUrl.split(',')[1];
     const imgBuffer = Buffer.from(base64Data, 'base64');

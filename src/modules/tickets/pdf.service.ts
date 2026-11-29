@@ -1,8 +1,24 @@
 import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
-import { generateQrPngDataUrl } from './qr.service.js';
+import { generateQrPngDataUrl, generateRawQrPngDataUrl } from './qr.service.js';
+import {
+  FOOEVENTS_AMSTERDAM_MIDDAG_PNG_BASE64,
+  FOOEVENTS_AMSTERDAM_AVOND_PNG_BASE64,
+} from '../../assets/legacy/fooeventsLegacyTiles.js';
 import { Resvg } from '@resvg/resvg-js';
 import fs from 'fs';
 import path from 'path';
+
+export function isLegacyFooEventsTicket(
+  cityKey: string,
+  orderNumber?: string,
+  ticketCode?: string
+): boolean {
+  const normCity = (cityKey || '').toLowerCase();
+  if (!normCity.includes('amsterdam')) return false;
+  const cleanOrder = (orderNumber || '').replace(/^#+/, '').trim();
+  const cleanCode = (ticketCode || '').replace(/^#+/, '').trim();
+  return /^WP-/i.test(cleanOrder) || /^\d{9,12}$/.test(cleanCode);
+}
 
 export interface TicketPdfOptions {
   ticketCode: string;
@@ -345,6 +361,220 @@ export function parseTicketDateTime(
   return { dayName, day, month, year, timeStr };
 }
 
+/**
+ * Renders the legacy white 2-column FooEvents A4 ticket PDF for existing Whisky Fest Amsterdam customers
+ * (imported #WP-* orders / 10-digit FooEvents ticket codes), completely independent of WordPress.
+ */
+async function generateLegacyFooEventsPdf(options: TicketPdfOptions): Promise<Uint8Array> {
+  const cleanTicketCode = (options.ticketCode || '').replace(/^#+/, '').trim();
+  const attendeeName = (options.attendeeName || 'Bezoeker').trim();
+  const sessionLower = (options.sessionTitle || '').toLowerCase();
+  const isAvond = sessionLower.includes('avond');
+  const isGenodigden = sessionLower.includes('genodigd') || sessionLower.includes('gehele dag');
+  const ticketStatus = options.ticketStatus || 'valid';
+
+  const legacyTitleLine1 = 'Entreeticket WhiskyFest 16';
+  const legacyTitleLine2 = isGenodigden
+    ? 'januari'
+    : isAvond
+    ? 'januari avond'
+    : 'januari middag';
+
+  const timeLine = isGenodigden
+    ? 'januari 16, 2027   13:00 CET -'
+    : isAvond
+    ? 'januari 16, 2027   19:00 CET -'
+    : 'januari 16, 2027   13:00 CET -';
+  const timeLine2 = isGenodigden
+    ? '23:00 CET'
+    : isAvond
+    ? '23:00 CET'
+    : '17:00 CET';
+
+  // Generate raw FooEvents QR code (exact 10-digit ticket number, matching original mailbox PDF)
+  const qrDataUrl = await generateRawQrPngDataUrl(cleanTicketCode, 400);
+  const qrBytes = Buffer.from(qrDataUrl.split(',')[1], 'base64');
+
+  const tileBase64 = isAvond
+    ? FOOEVENTS_AMSTERDAM_AVOND_PNG_BASE64
+    : FOOEVENTS_AMSTERDAM_MIDDAG_PNG_BASE64;
+  const tileBytes = Buffer.from(tileBase64, 'base64');
+
+  const pdfDoc = await PDFDocument.create();
+  const page = pdfDoc.addPage([595.28, 841.89]);
+  const { width, height } = page.getSize();
+
+  const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
+  const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+
+  const qrImage = await pdfDoc.embedPng(qrBytes);
+  const tileImage = await pdfDoc.embedPng(tileBytes);
+
+  const colorWhite = rgb(1, 1, 1);
+  const colorBlack = rgb(0.11, 0.11, 0.11);
+  const colorMuted = rgb(0.45, 0.45, 0.45);
+  const colorDivider = rgb(0.92, 0.92, 0.92);
+  const colorGreen = rgb(0.19, 0.72, 0.42);
+  const colorRed = rgb(0.76, 0.11, 0.15);
+
+  // Pure white A4 background
+  page.drawRectangle({ x: 0, y: 0, width, height, color: colorWhite });
+
+  // Left column: Blue WhiskyFest tile + QR code + 10-digit code
+  const leftColCenterX = 112;
+  const tileSize = 114;
+  const tileY = height - 158;
+  page.drawImage(tileImage, {
+    x: leftColCenterX - tileSize / 2,
+    y: tileY,
+    width: tileSize,
+    height: tileSize,
+  });
+
+  const qrSize = 116;
+  const qrY = tileY - 146;
+  page.drawImage(qrImage, {
+    x: leftColCenterX - qrSize / 2,
+    y: qrY,
+    width: qrSize,
+    height: qrSize,
+  });
+
+  const codeW = fontRegular.widthOfTextAtSize(cleanTicketCode, 11);
+  page.drawText(cleanTicketCode, {
+    x: leftColCenterX - codeW / 2,
+    y: qrY - 22,
+    size: 11,
+    font: fontRegular,
+    color: colorBlack,
+  });
+
+  // Subtle vertical divider between left and right columns
+  const dividerX = 216;
+  page.drawLine({
+    start: { x: dividerX, y: height - 42 },
+    end: { x: dividerX, y: qrY - 36 },
+    thickness: 0.75,
+    color: colorDivider,
+  });
+
+  // Right column: Event title, date/time, venue, instructions, ticket info
+  const rightX = 242;
+  let curY = height - 58;
+
+  page.drawText(legacyTitleLine1, {
+    x: rightX,
+    y: curY,
+    size: 15.5,
+    font: fontRegular,
+    color: colorBlack,
+  });
+  curY -= 21;
+  page.drawText(legacyTitleLine2, {
+    x: rightX,
+    y: curY,
+    size: 15.5,
+    font: fontRegular,
+    color: colorBlack,
+  });
+
+  curY -= 36;
+  page.drawText(timeLine, {
+    x: rightX,
+    y: curY,
+    size: 10.5,
+    font: fontBold,
+    color: colorBlack,
+  });
+  curY -= 16;
+  page.drawText(timeLine2, {
+    x: rightX,
+    y: curY,
+    size: 10.5,
+    font: fontBold,
+    color: colorBlack,
+  });
+
+  curY -= 18;
+  const drawLabelValue = (label: string, value: string, y: number) => {
+    page.drawText(label, { x: rightX, y, size: 10.5, font: fontBold, color: colorBlack });
+    const lw = fontBold.widthOfTextAtSize(label, 10.5);
+    page.drawText(value, { x: rightX + lw + 3, y, size: 10.5, font: fontRegular, color: colorBlack });
+  };
+
+  drawLabelValue('Locatie:', 'De Hallen Amsterdam', curY);
+  curY -= 16;
+  drawLabelValue('Instructies:', 'Hannie Dankbaarpassage', curY);
+  curY -= 16;
+  page.drawText('47, 1053 RT Amsterdam', {
+    x: rightX,
+    y: curY,
+    size: 10.5,
+    font: fontRegular,
+    color: colorBlack,
+  });
+
+  curY -= 34;
+  drawLabelValue('Ticketnummer:', cleanTicketCode, curY);
+  curY -= 18;
+  drawLabelValue('Ticket Houder:', attendeeName, curY);
+
+  // Action / status bar matching original green "Voeg toe aan agenda" pill (or red GEANNULEERD badge)
+  const pillY = curY - 56;
+  const pillW = 208;
+  const pillH = 29;
+  const isCancelled = ticketStatus === 'cancelled' || ticketStatus === 'swapped';
+  page.drawRectangle({
+    x: rightX,
+    y: pillY,
+    width: pillW,
+    height: pillH,
+    color: isCancelled ? colorRed : colorGreen,
+  });
+  const pillLabel = isCancelled
+    ? ticketStatus === 'swapped'
+      ? 'TICKET OMGERUILD'
+      : 'TICKET GEANNULEERD'
+    : 'Voeg toe aan agenda';
+  const pillLabelW = fontRegular.widthOfTextAtSize(pillLabel, 11);
+  page.drawText(pillLabel, {
+    x: rightX + (pillW - pillLabelW) / 2,
+    y: pillY + 10,
+    size: 11,
+    font: isCancelled ? fontBold : fontRegular,
+    color: colorWhite,
+  });
+
+  // Bottom horizontal divider + centered original Dutch instruction text
+  const footerLineY = qrY - 46;
+  page.drawLine({
+    start: { x: 28, y: footerLineY },
+    end: { x: width - 145, y: footerLineY },
+    thickness: 0.75,
+    color: colorDivider,
+  });
+
+  const foot1 = 'Dit zijn de entree tickets. Druk ze af en neem ze mee. Of houd de code gereed op uw';
+  const foot2 = 'telefoon.';
+  const footCenterX = (28 + (width - 145)) / 2;
+  page.drawText(foot1, {
+    x: footCenterX - fontRegular.widthOfTextAtSize(foot1, 9.5) / 2,
+    y: footerLineY - 24,
+    size: 9.5,
+    font: fontRegular,
+    color: colorMuted,
+  });
+  page.drawText(foot2, {
+    x: footCenterX - fontRegular.widthOfTextAtSize(foot2, 9.5) / 2,
+    y: footerLineY - 38,
+    size: 9.5,
+    font: fontRegular,
+    color: colorMuted,
+  });
+
+  return await pdfDoc.save();
+}
+
 export async function generateTicketPdf(options: TicketPdfOptions): Promise<Uint8Array> {
   const {
     attendeeName = 'Deon Draijer',
@@ -367,6 +597,11 @@ export async function generateTicketPdf(options: TicketPdfOptions): Promise<Uint
     : cityName.toLowerCase().includes('amsterdam')
     ? 'amsterdam'
     : 'denhaag';
+
+  // Existing Amsterdam customers (imported from WordPress/FooEvents) get the original FooEvents PDF design
+  if (isLegacyFooEventsTicket(cityKey, cleanOrderNumber, cleanTicketCode)) {
+    return await generateLegacyFooEventsPdf(options);
+  }
 
   const theme = FESTIVAL_THEMES[cityKey];
 
