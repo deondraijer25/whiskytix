@@ -133,7 +133,7 @@ const FESTIVAL_THEMES: Record<string, FestivalTheme> = {
     parking: 'ParkBee De Hallen of Q-Park Europarking',
     established: 'EST. 2025',
     edition: 'Editie 2027',
-    email: 'info@whiskyfestival.nl',
+    email: 'info@whiskyfest.nl',
     watermark: 'AMS',
     datesShort: 'Zaterdag 16 januari 2027',
     defaultMonth: 'JAN',
