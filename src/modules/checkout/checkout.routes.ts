@@ -104,6 +104,7 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
 
       // Compute total amount
       let subtotalCents = 0;
+      let entreeSubtotalCents = 0;
       let totalQty = 0;
       let entreeQty = 0;
       let hasShipping = false;
@@ -118,6 +119,7 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
         const isEntree = !cat || cat === 'entree' || cat === 'ticket';
         if (isEntree) {
           entreeQty += qty;
+          entreeSubtotalCents += priceCents * qty;
         }
 
         if (item.category === 'botteling' && item.delivery === 'shipping') {
@@ -225,14 +227,17 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
           cleanPromo = '';
         } else if (!couponCheck.isIwsMember) {
           validatedPromoCheck = couponCheck;
-          const remainingAfterIwsCents = Math.max(0, subtotalCents - iwsDiscountCents);
+          const isEntreeOnlyPromo = (couponCheck.code || cleanPromo).toUpperCase() === 'NEW10';
+          const eligibleBaseCents = isEntreeOnlyPromo
+            ? Math.max(0, entreeSubtotalCents - iwsDiscountCents)
+            : Math.max(0, subtotalCents - iwsDiscountCents);
           if (couponCheck.type === 'percentage' && couponCheck.value) {
             promoDiscountCents = Math.min(
-              remainingAfterIwsCents,
-              Math.round(remainingAfterIwsCents * (couponCheck.value / 100))
+              eligibleBaseCents,
+              Math.round(eligibleBaseCents * (couponCheck.value / 100))
             );
           } else if (couponCheck.type === 'fixed_amount' && couponCheck.valueCents) {
-            promoDiscountCents = Math.min(remainingAfterIwsCents, couponCheck.valueCents);
+            promoDiscountCents = Math.min(eligibleBaseCents, couponCheck.valueCents);
           }
         }
       }

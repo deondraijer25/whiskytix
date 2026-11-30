@@ -455,12 +455,13 @@ export class CouponsRepository {
       }
 
       if (coupon.type === 'percentage') {
+        const entreeOnlyNote = coupon.code === 'NEW10' ? ' op entreetickets' : '';
         return {
           valid: true,
           code: coupon.code,
           type: 'percentage',
           value: coupon.value,
-          message: `✓ Kortingscode ${coupon.code} toegepast: ${coupon.value}% korting verwerkt.`,
+          message: `✓ Kortingscode ${coupon.code} toegepast: ${coupon.value}% korting${entreeOnlyNote} verwerkt.`,
         };
       } else {
         const eurAmount = coupon.value / 100;
