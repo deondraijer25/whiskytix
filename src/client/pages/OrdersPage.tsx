@@ -166,7 +166,7 @@ export const OrdersPage: React.FC = () => {
       .reduce((acc, o) => acc + (o.totalCents || 0), 0);
   }, [filteredOrders]);
 
-  const isPrelaunch = effectiveCity === 'amsterdam';
+  const isPrelaunch = false;
 
   return (
     <div className="space-y-4 sm:space-y-6 font-sans">

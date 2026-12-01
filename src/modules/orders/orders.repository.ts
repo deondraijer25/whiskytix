@@ -1318,11 +1318,12 @@ export class OrdersRepository {
       }
     }
 
-    // 2. Parse base order number from ticket code
+    // 2. Parse base order number from ticket code (skip for legacy numeric FooEvents ticket IDs like 5779531356)
     // Supports regular (#WF-2027-81851-1), swapped (#WF-2027-81851-1-R1), and composite codes
+    const isLegacyNumericTicket = /^\d{8,14}$/.test(clean);
     const baseCode = clean.split('-R')[0];
     const orderNumberPart = baseCode.replace(/-\d+$/, '');
-    const matchedOrder = await this.findOrder(orderNumberPart);
+    const matchedOrder = isLegacyNumericTicket ? null : await this.findOrder(orderNumberPart);
 
     if (matchedOrder) {
       this.ensureOrderTickets(matchedOrder);

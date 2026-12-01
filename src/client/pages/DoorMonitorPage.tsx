@@ -56,7 +56,7 @@ export const DoorMonitorPage: React.FC = () => {
     INITIAL_FESTIVALS.find((f: any) => f.id === cityId) || INITIAL_FESTIVALS[0];
   const theme = DOOR_THEMES[activeFestival.id] || DOOR_THEMES.denhaag;
 
-  const isPrelaunch = activeFestival.id === 'amsterdam';
+  const isPrelaunch = false;
 
   const { env: mollieEnv } = useEnvironment();
   const [tickets, setTickets] = useState<ScannedTicket[]>([]);
@@ -88,7 +88,10 @@ export const DoorMonitorPage: React.FC = () => {
 
   useEffect(() => {
     fetchDoorData(mollieEnv);
-    const interval = setInterval(() => fetchDoorData(mollieEnv), 10000);
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
+      fetchDoorData(mollieEnv);
+    }, 10000);
     return () => clearInterval(interval);
   }, [activeFestival.id, mollieEnv]);
 
