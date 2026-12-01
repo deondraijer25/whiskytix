@@ -505,7 +505,7 @@ export const ScannerPwaPage: React.FC = () => {
 
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 1200);
+      const timeoutId = setTimeout(() => controller.abort(), 4000);
 
       const res = await fetch('/api/scanner/verify', {
         method: 'POST',

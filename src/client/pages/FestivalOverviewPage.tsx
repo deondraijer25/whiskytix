@@ -177,7 +177,7 @@ export const FestivalOverviewPage: React.FC = () => {
     });
   }, [cityId, paidOrders]);
 
-  const isPrelaunch = cityId === 'amsterdam';
+  const isPrelaunch = false;
 
   return (
     <div className="space-y-6 sm:space-y-8 font-sans">
