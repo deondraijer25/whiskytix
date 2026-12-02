@@ -457,7 +457,13 @@ export class GhlSyncService {
         headers: this.getHeaders(),
         body: JSON.stringify({
           tags: Array.from(new Set(cleanedTags)),
-          customFields: [{ key: 'ticket_download_url', field_value: params.newDownloadUrl }],
+          customFields: [
+            {
+              id: '8juF9GsuPlMFPajvm9Kk',
+              key: 'contact.ticket_download_url',
+              field_value: params.newDownloadUrl,
+            },
+          ],
         }),
       });
 
