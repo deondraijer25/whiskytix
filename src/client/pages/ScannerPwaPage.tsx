@@ -1064,7 +1064,7 @@ export const ScannerPwaPage: React.FC = () => {
               <span className="text-xs font-extrabold text-[#1D1C1A] block">
                 Testscan uitvoeren
               </span>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <button
                   type="button"
                   onClick={() => {

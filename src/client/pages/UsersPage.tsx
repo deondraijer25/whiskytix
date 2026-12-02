@@ -232,7 +232,7 @@ export const UsersPage: React.FC = () => {
       <div className="bg-[#FCFAF7] border-2 border-[#1D1C1A] shadow-[4px_4px_0px_rgba(29,28,26,0.9)] rounded-xl p-5 sm:p-6">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-start gap-3.5">
-            <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-[#061A10] to-[#006448] border-2 border-[#caac8e] flex items-center justify-center shrink-0 shadow-md">
+            <div className="w-12 h-12 rounded-xl bg-[#006448] border-2 border-[#caac8e] flex items-center justify-center shrink-0 shadow-md">
               <Users className="w-6 h-6 text-[#caac8e]" />
             </div>
             <div>
@@ -331,84 +331,77 @@ export const UsersPage: React.FC = () => {
             <p className="mt-1">Probeer een andere zoekopdracht of voeg een nieuwe beheerder toe.</p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-gradient-to-r from-[#061A10] to-[#0E3823] text-[#e4d5c4] text-[11px] font-extrabold uppercase tracking-wider border-b-2 border-[#1D1C1A]">
-                  <th className="py-3 px-4">Gebruiker</th>
-                  <th className="py-3 px-4">Rol & Rechten</th>
-                  <th className="py-3 px-4">Toegang Festival</th>
-                  <th className="py-3 px-4">Scanner PIN</th>
-                  <th className="py-3 px-4">Laatste Activiteit</th>
-                  <th className="py-3 px-4 text-right">Acties</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#c1d4ce]/50 text-xs font-medium">
-                {filteredUsers.map((u) => {
-                  const isSuperAdmin = u.email === 'beheer@whiskyfestival.nl';
-                  return (
-                    <tr key={u.id} className="hover:bg-[#FAF7F2] transition-colors">
-                      <td className="py-3.5 px-4">
-                        <div className="flex items-center gap-3">
-                          <div className="w-9 h-9 rounded-lg bg-[#006448] text-white flex items-center justify-center font-bold text-xs shrink-0 shadow-sm border border-[#caac8e]/40">
-                            {u.name.substring(0, 2).toUpperCase()}
-                          </div>
-                          <div>
-                            <p className="font-bold text-[#1D1C1A] flex items-center gap-1.5">
-                              <span>{u.name}</span>
-                              {isSuperAdmin && (
-                                <span className="inline-flex items-center gap-0.5 bg-[#caac8e]/30 text-[#006448] text-[9px] font-black px-1.5 py-0.2 rounded uppercase tracking-wider border border-[#caac8e]/60">
-                                  <ShieldCheck className="w-2.5 h-2.5" /> Hoofdadmin
-                                </span>
-                              )}
-                            </p>
-                            <p className="text-[11px] text-gray-500 font-mono">{u.email}</p>
-                          </div>
+          <>
+            {/* Mobiele Beheerderskaarten (< md) */}
+            <div className="block md:hidden divide-y divide-[#c1d4ce]">
+              {filteredUsers.map((u) => {
+                const isSuperAdmin = u.email === 'beheer@whiskyfestival.nl';
+                const festLabel =
+                  u.assignedFestivalId === 'all'
+                    ? 'Alle 3 Festivals'
+                    : u.assignedFestivalId === 'denhaag'
+                    ? 'Den Haag'
+                    : u.assignedFestivalId === 'gent'
+                    ? 'Gent'
+                    : 'Amsterdam';
+                return (
+                  <div key={u.id} className="p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-9 h-9 rounded-lg bg-[#006448] text-white flex items-center justify-center font-bold text-xs shrink-0 border border-[#caac8e]/40">
+                          {u.name.substring(0, 2).toUpperCase()}
                         </div>
-                      </td>
-                      <td className="py-3.5 px-4">
-                        {u.role === 'admin' ? (
-                          <span className="inline-flex items-center gap-1 bg-emerald-100 text-[#006448] font-black text-[10px] px-2.5 py-1 rounded-full uppercase tracking-wider border border-[#006448]/30">
-                            <Shield className="w-3 h-3" /> Admin (Volledig)
-                          </span>
-                        ) : u.role === 'organizer' ? (
-                          <span className="inline-flex items-center gap-1 bg-amber-100 text-amber-900 font-black text-[10px] px-2.5 py-1 rounded-full uppercase tracking-wider border border-amber-800/30">
-                            <Building2 className="w-3 h-3" /> Organisator
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 bg-gray-100 text-gray-800 font-black text-[10px] px-2.5 py-1 rounded-full uppercase tracking-wider border border-gray-400">
-                            <QrCode className="w-3 h-3" /> Scanner Staff
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <span className="font-bold text-[#1D1C1A]">
-                          {u.assignedFestivalId === 'all'
-                            ? 'Alle 3 Festivals'
-                            : u.assignedFestivalId === 'denhaag'
-                            ? 'Den Haag'
-                            : u.assignedFestivalId === 'gent'
-                            ? 'Gent'
-                            : 'Amsterdam'}
+                        <div className="min-w-0">
+                          <div className="font-extrabold text-sm text-[#1D1C1A] flex items-center gap-1.5 flex-wrap">
+                            <span className="truncate">{u.name}</span>
+                            {isSuperAdmin && (
+                              <span className="inline-flex items-center gap-0.5 bg-[#caac8e]/30 text-[#006448] text-[9px] font-black px-1.5 py-0.5 rounded uppercase tracking-wider border border-[#caac8e]/60">
+                                <ShieldCheck className="w-2.5 h-2.5" /> Hoofdadmin
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-[#4c5752] break-all">{u.email}</div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      {u.role === 'admin' ? (
+                        <span className="inline-flex items-center gap-1 bg-emerald-100 text-[#006448] font-black text-[10px] px-2.5 py-1 rounded-full uppercase tracking-wider border border-[#006448]/30">
+                          <Shield className="w-3 h-3" /> Admin
                         </span>
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <div className="flex items-center gap-1.5">
-                          <code className="bg-[#FAF7F2] border border-[#c1d4ce] px-2 py-0.5 rounded font-mono font-bold text-[#006448] text-xs">
-                            {showPins[u.id] ? u.pinCode || '2026' : '••••'}
-                          </code>
-                          <button
-                            onClick={() => togglePinVisibility(u.id)}
-                            className="text-gray-400 hover:text-[#1D1C1A] p-1"
-                            title="PIN tonen/verbergen"
-                          >
-                            {showPins[u.id] ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                          </button>
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-4 text-gray-500 text-[11px]">
+                      ) : u.role === 'organizer' ? (
+                        <span className="inline-flex items-center gap-1 bg-amber-100 text-amber-900 font-black text-[10px] px-2.5 py-1 rounded-full uppercase tracking-wider border border-amber-800/30">
+                          <Building2 className="w-3 h-3" /> Organisator
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 bg-[#FAF7F2] text-[#4c5752] font-black text-[10px] px-2.5 py-1 rounded-full uppercase tracking-wider border border-[#8ba198]">
+                          <QrCode className="w-3 h-3" /> Scanner
+                        </span>
+                      )}
+                      <span className="text-xs font-bold text-[#1D1C1A] bg-[#FAF7F2] border border-[#c1d4ce] px-2 py-0.5 rounded">
+                        {festLabel}
+                      </span>
+                      <div className="inline-flex items-center gap-1 bg-[#FAF7F2] border border-[#c1d4ce] px-2 py-0.5 rounded">
+                        <span className="text-[10px] font-bold text-[#4c5752]">PIN:</span>
+                        <span className="font-sans tabular-nums font-bold text-[#006448] text-xs">
+                          {showPins[u.id] ? u.pinCode || '2026' : '••••'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => togglePinVisibility(u.id)}
+                          className="text-[#4c5752] hover:text-[#1D1C1A] p-0.5 cursor-pointer"
+                          title="PIN tonen/verbergen"
+                        >
+                          {showPins[u.id] ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="pt-2 border-t border-[#c1d4ce]/70 flex items-center justify-between gap-2">
+                      <div className="text-[11px] text-[#4c5752]">
                         {u.lastLoginAt ? (
-                          <span className="flex items-center gap-1">
+                          <span className="inline-flex items-center gap-1">
                             <Clock className="w-3 h-3 text-[#006448]" />
                             {new Date(u.lastLoginAt).toLocaleDateString('nl-NL', {
                               day: '2-digit',
@@ -418,47 +411,168 @@ export const UsersPage: React.FC = () => {
                             })}
                           </span>
                         ) : (
-                          <span className="text-gray-400">Nog niet ingelogd</span>
+                          <span>Nog niet ingelogd</span>
                         )}
-                      </td>
-                      <td className="py-3.5 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            onClick={() => openEditModal(u)}
-                            className="p-1.5 rounded-lg border border-[#c1d4ce] text-[#1D1C1A] hover:bg-[#006448] hover:text-white hover:border-[#006448] transition-colors"
-                            title="Bewerken"
-                          >
-                            <Edit2 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            onClick={() => setDeleteConfirmUser(u)}
-                            disabled={isSuperAdmin}
-                            className={`p-1.5 rounded-lg border transition-colors ${
-                              isSuperAdmin
-                                ? 'border-gray-200 text-gray-300 cursor-not-allowed'
-                                : 'border-[#c1d4ce] text-red-600 hover:bg-red-600 hover:text-white hover:border-red-600'
-                            }`}
-                            title={isSuperAdmin ? 'Hoofdadmin kan niet verwijderd worden' : 'Verwijderen'}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(u)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border-2 border-[#1D1C1A] bg-[#FAF7F2] text-xs font-bold text-[#1D1C1A] hover:bg-[#d8e7e2] cursor-pointer"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                          Bewerken
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteConfirmUser(u)}
+                          disabled={isSuperAdmin}
+                          className={`p-1.5 rounded-lg border-2 transition-colors ${
+                            isSuperAdmin
+                              ? 'border-[#c1d4ce] text-gray-300 cursor-not-allowed'
+                              : 'border-red-800 text-red-800 hover:bg-red-50 cursor-pointer'
+                          }`}
+                          title={isSuperAdmin ? 'Hoofdadmin kan niet verwijderd worden' : 'Verwijderen'}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Beheerderstabel (>= md) */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-[#061A10] text-[#e4d5c4] text-[11px] font-extrabold uppercase tracking-wider border-b-2 border-[#1D1C1A]">
+                    <th className="py-3 px-4">Gebruiker</th>
+                    <th className="py-3 px-4">Rol & Rechten</th>
+                    <th className="py-3 px-4">Toegang Festival</th>
+                    <th className="py-3 px-4">Scanner PIN</th>
+                    <th className="py-3 px-4">Laatste Activiteit</th>
+                    <th className="py-3 px-4 text-right">Acties</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#c1d4ce]/50 text-xs font-medium">
+                  {filteredUsers.map((u) => {
+                    const isSuperAdmin = u.email === 'beheer@whiskyfestival.nl';
+                    return (
+                      <tr key={u.id} className="hover:bg-[#FAF7F2] transition-colors">
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center gap-3">
+                            <div className="w-9 h-9 rounded-lg bg-[#006448] text-white flex items-center justify-center font-bold text-xs shrink-0 shadow-sm border border-[#caac8e]/40">
+                              {u.name.substring(0, 2).toUpperCase()}
+                            </div>
+                            <div>
+                              <p className="font-bold text-[#1D1C1A] flex items-center gap-1.5">
+                                <span>{u.name}</span>
+                                {isSuperAdmin && (
+                                  <span className="inline-flex items-center gap-0.5 bg-[#caac8e]/30 text-[#006448] text-[9px] font-black px-1.5 py-0.2 rounded uppercase tracking-wider border border-[#caac8e]/60">
+                                    <ShieldCheck className="w-2.5 h-2.5" /> Hoofdadmin
+                                  </span>
+                                )}
+                              </p>
+                              <p className="text-[11px] text-[#4c5752] font-sans">{u.email}</p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          {u.role === 'admin' ? (
+                            <span className="inline-flex items-center gap-1 bg-emerald-100 text-[#006448] font-black text-[10px] px-2.5 py-1 rounded-full uppercase tracking-wider border border-[#006448]/30">
+                              <Shield className="w-3 h-3" /> Admin (Volledig)
+                            </span>
+                          ) : u.role === 'organizer' ? (
+                            <span className="inline-flex items-center gap-1 bg-amber-100 text-amber-900 font-black text-[10px] px-2.5 py-1 rounded-full uppercase tracking-wider border border-amber-800/30">
+                              <Building2 className="w-3 h-3" /> Organisator
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 bg-gray-100 text-gray-800 font-black text-[10px] px-2.5 py-1 rounded-full uppercase tracking-wider border border-gray-400">
+                              <QrCode className="w-3 h-3" /> Scanner Staff
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <span className="font-bold text-[#1D1C1A]">
+                            {u.assignedFestivalId === 'all'
+                              ? 'Alle 3 Festivals'
+                              : u.assignedFestivalId === 'denhaag'
+                              ? 'Den Haag'
+                              : u.assignedFestivalId === 'gent'
+                              ? 'Gent'
+                              : 'Amsterdam'}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center gap-1.5">
+                            <span className="bg-[#FAF7F2] border border-[#c1d4ce] px-2 py-0.5 rounded font-sans tabular-nums font-bold text-[#006448] text-xs">
+                              {showPins[u.id] ? u.pinCode || '2026' : '••••'}
+                            </span>
+                            <button
+                              onClick={() => togglePinVisibility(u.id)}
+                              className="text-gray-400 hover:text-[#1D1C1A] p-1"
+                              title="PIN tonen/verbergen"
+                            >
+                              {showPins[u.id] ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                            </button>
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 text-gray-500 text-[11px]">
+                          {u.lastLoginAt ? (
+                            <span className="flex items-center gap-1">
+                              <Clock className="w-3 h-3 text-[#006448]" />
+                              {new Date(u.lastLoginAt).toLocaleDateString('nl-NL', {
+                                day: '2-digit',
+                                month: 'short',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </span>
+                          ) : (
+                            <span className="text-gray-400">Nog niet ingelogd</span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 text-right">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              onClick={() => openEditModal(u)}
+                              className="p-1.5 rounded-lg border border-[#c1d4ce] text-[#1D1C1A] hover:bg-[#006448] hover:text-white hover:border-[#006448] transition-colors"
+                              title="Bewerken"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => setDeleteConfirmUser(u)}
+                              disabled={isSuperAdmin}
+                              className={`p-1.5 rounded-lg border transition-colors ${
+                                isSuperAdmin
+                                  ? 'border-gray-200 text-gray-300 cursor-not-allowed'
+                                  : 'border-[#c1d4ce] text-red-600 hover:bg-red-600 hover:text-white hover:border-red-600'
+                              }`}
+                              title={isSuperAdmin ? 'Hoofdadmin kan niet verwijderd worden' : 'Verwijderen'}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
 
       {/* CREATE / EDIT MODAL */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="bg-[#FCFAF7] border-2 border-[#1D1C1A] shadow-[8px_8px_0px_rgba(29,28,26,0.9)] rounded-xl w-full max-w-lg overflow-hidden animate-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm overflow-y-auto animate-in fade-in duration-150">
+          <div className="bg-[#FCFAF7] border-2 border-[#1D1C1A] shadow-[8px_8px_0px_rgba(29,28,26,0.9)] rounded-xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-150">
             {/* Modal Header */}
-            <div className="bg-gradient-to-r from-[#061A10] to-[#0E3823] text-[#FAF7F2] px-5 py-4 border-b-2 border-[#1D1C1A] flex items-center justify-between">
+            <div className="bg-[#006448] text-[#FAF7F2] px-5 py-4 border-b-2 border-[#1D1C1A] flex items-center justify-between shrink-0">
               <div>
                 <h2 className="text-sm sm:text-base font-extrabold uppercase tracking-wider text-[#caac8e]">
                   {editingUser ? 'Beheerder Bewerken' : 'Nieuwe Beheerder Toevoegen'}
@@ -476,7 +590,7 @@ export const UsersPage: React.FC = () => {
             </div>
 
             {/* Modal Body */}
-            <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-4 text-xs font-semibold text-[#1D1C1A]">
+            <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-4 text-xs font-semibold text-[#1D1C1A] overflow-y-auto">
               {formError && (
                 <div className="p-3 bg-red-50 border-2 border-red-800 rounded-lg text-red-900 text-xs font-bold flex items-center gap-2">
                   <AlertTriangle className="w-4 h-4 text-red-800 shrink-0" />
@@ -622,8 +736,8 @@ export const UsersPage: React.FC = () => {
 
       {/* DELETE CONFIRMATION MODAL */}
       {deleteConfirmUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="bg-[#FCFAF7] border-2 border-[#1D1C1A] shadow-[8px_8px_0px_rgba(29,28,26,0.9)] rounded-xl w-full max-w-md p-6 text-center animate-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm overflow-y-auto animate-in fade-in duration-150">
+          <div className="bg-[#FCFAF7] border-2 border-[#1D1C1A] shadow-[8px_8px_0px_rgba(29,28,26,0.9)] rounded-xl w-full max-w-md max-h-[90vh] overflow-y-auto p-6 text-center animate-in zoom-in-95 duration-150">
             <div className="w-12 h-12 rounded-full bg-red-100 border-2 border-red-600 text-red-600 flex items-center justify-center mx-auto mb-4">
               <Trash2 className="w-6 h-6" />
             </div>

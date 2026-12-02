@@ -3,13 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Whiskytix — International Whisky Festival Cockpit</title>
     <!-- Google Fonts: Plus Jakarta Sans for authentic clean festival look -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Rye&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
       rel="stylesheet"
     />
     <script>
@@ -28,7 +28,10 @@
         }
       }, true);
       window.addEventListener('vite:preloadError', function () {
-        window.location.reload(true);
+        if (!sessionStorage.getItem('wt_preload_reload')) {
+          sessionStorage.setItem('wt_preload_reload', '1');
+          window.location.reload(true);
+        }
       });
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', function () {

@@ -55,23 +55,7 @@ export const LoginPage: React.FC = () => {
         setIsLoading(false);
         navigate('/admin');
       })
-      .catch((err) => {
-        // Fallback for direct standalone dev client
-        if (email === 'beheer@whiskyfestival.nl' && password === 'whisky2026') {
-          localStorage.setItem(
-            'whiskytix_auth',
-            JSON.stringify({
-              user: 'Deon Draijer',
-              email: email,
-              role: 'admin',
-              remember: rememberMe,
-              loginTime: new Date().toISOString(),
-            })
-          );
-          setIsLoading(false);
-          navigate('/admin');
-          return;
-        }
+      .catch(() => {
         setIsLoading(false);
         setAttemptCount((prev) => prev + 1);
         setError('Onjuist e-mailadres of wachtwoord. Controleer uw inloggegevens.');

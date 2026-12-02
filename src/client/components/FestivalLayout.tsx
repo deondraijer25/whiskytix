@@ -173,7 +173,7 @@ export const FestivalLayout: React.FC<FestivalLayoutProps> = ({ children }) => {
   }
 
   return (
-    <div className="min-h-screen bg-[#FAF7F2] bg-parchment-pattern flex flex-col font-sans text-[#1D1C1A]">
+    <div className="min-h-screen bg-[#FAF7F2] bg-parchment-pattern flex flex-col font-sans text-[#1D1C1A] overflow-x-clip">
       {/* Main Header: 2-Level Festival Hub Navigation */}
       <div className="bg-[#FCFAF7] border-b-2 border-[#1D1C1A] shadow-sm sticky top-0 z-40">
         {/* Level 1: Global Platform Bar & Festival Switcher */}
@@ -181,42 +181,42 @@ export const FestivalLayout: React.FC<FestivalLayoutProps> = ({ children }) => {
           <div className="flex items-center justify-between h-16 sm:h-20">
             
             {/* Left: Whiskytix Logo + Back to Cockpit & Active Festival Breadcrumb */}
-            <div className="flex items-center gap-2 sm:gap-4 shrink-0">
-              <Link to="/admin" title="Centrale Cockpit" className="focus:outline-none">
+            <div className="flex items-center gap-1.5 sm:gap-4 min-w-0">
+              <Link to="/admin" title="Centrale Cockpit" className="focus:outline-none shrink-0">
                 <FestivalBadgeLogo cityId="whiskytix" className="-mb-6 sm:-mb-8" />
               </Link>
 
-              <div className="flex items-center gap-1.5 sm:gap-2 pl-2 sm:pl-3 border-l-2 border-[#c1d4ce]">
+              <div className="flex items-center gap-1 sm:gap-2 pl-1.5 sm:pl-3 border-l-2 border-[#c1d4ce] min-w-0">
                 <Link
                   to="/admin"
-                  className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded text-xs font-bold text-[#4c5752] hover:text-[#1D1C1A] hover:bg-[#FAF7F2] transition-all group"
+                  className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded text-xs font-bold text-[#4c5752] hover:text-[#1D1C1A] hover:bg-[#FAF7F2] transition-all group shrink-0"
                   title="Terug naar Centrale Cockpit"
                 >
                   <ArrowLeft className="w-3.5 h-3.5 group-hover:-translate-x-0.5 transition-transform text-[#006448]" />
-                  <span>Cockpit</span>
+                  <span className="hidden sm:inline">Cockpit</span>
                 </Link>
-                <span className="text-[#c1d4ce] font-bold">/</span>
-                <span className="text-xs font-extrabold text-[#1D1C1A] flex items-center gap-1.5">
-                  <span className={`w-2 h-2 rounded-full ${theme.dotColor}`}></span>
+                <span className="hidden sm:inline text-[#c1d4ce] font-bold">/</span>
+                <span className="hidden sm:flex text-xs font-extrabold text-[#1D1C1A] items-center gap-1.5 truncate">
+                  <span className={`w-2 h-2 rounded-full shrink-0 ${theme.dotColor}`}></span>
                   <span className="hidden md:inline">{currentFestival.name}</span>
-                  <span className="md:hidden">{cityId === 'denhaag' ? 'Den Haag' : cityId === 'amsterdam' ? 'Amsterdam' : 'Gent'} Hub</span>
+                  <span className="md:hidden truncate">{cityId === 'denhaag' ? 'Den Haag' : cityId === 'amsterdam' ? 'Amsterdam' : 'Gent'} Hub</span>
                 </span>
               </div>
             </div>
 
             {/* Right: City Switcher, Quick Scanner & Profile Dropdown */}
-            <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
               {/* Fast City Switcher */}
               <div className="relative" ref={cityDropdownRef}>
                 <button
                   type="button"
                   onClick={() => setCityDropdownOpen(!cityDropdownOpen)}
                   aria-expanded={cityDropdownOpen}
-                  className="h-10 bg-[#FAF7F2] hover:bg-[#d8e7e2] border-2 border-[#1D1C1A] px-3 rounded font-bold text-xs text-[#1D1C1A] flex items-center gap-2 shadow-[2px_2px_0px_rgba(29,28,26,0.9)] cursor-pointer transition-all shrink-0"
+                  className="h-9 sm:h-10 bg-[#FAF7F2] hover:bg-[#d8e7e2] border-2 border-[#1D1C1A] px-2 sm:px-3 rounded font-bold text-xs text-[#1D1C1A] flex items-center gap-1.5 sm:gap-2 shadow-[2px_2px_0px_rgba(29,28,26,0.9)] cursor-pointer transition-all shrink-0"
                   title="Wissel van festival locatie"
                 >
                   <Building2 className="w-4 h-4 text-[#006448]" />
-                  <span className="text-[#4c5752] font-semibold">Kies een HUB:</span>
+                  <span className="hidden md:inline text-[#4c5752] font-semibold">Kies een HUB:</span>
                   <span className="text-[#006448] font-extrabold">
                     {cityId === 'denhaag' ? 'Den Haag' : cityId === 'amsterdam' ? 'Amsterdam' : 'Gent'}
                   </span>
@@ -224,7 +224,7 @@ export const FestivalLayout: React.FC<FestivalLayoutProps> = ({ children }) => {
                 </button>
 
                 {cityDropdownOpen && (
-                  <div className="absolute right-0 mt-2 w-64 bg-[#FCFAF7] border-2 border-[#1D1C1A] rounded-lg shadow-xl py-1 z-50 animate-in fade-in slide-in-from-top-2 duration-150">
+                  <div className="fixed inset-x-3 top-16 sm:top-auto sm:inset-x-auto sm:absolute sm:right-0 mt-2 sm:w-64 bg-[#FCFAF7] border-2 border-[#1D1C1A] rounded-lg shadow-xl py-1 z-50 animate-in fade-in slide-in-from-top-2 duration-150">
                     <div className="px-3 py-2 border-b border-[#c1d4ce] text-xs font-bold text-[#4c5752]">
                       Kies een HUB
                     </div>
@@ -281,13 +281,13 @@ export const FestivalLayout: React.FC<FestivalLayoutProps> = ({ children }) => {
                 <span>Scanner</span>
               </Link>
 
-              {/* User Profile & Settings Dropdown */}
-              <div className="relative" ref={userDropdownRef}>
+              {/* User Profile & Settings Dropdown (desktop >= lg; op mobiel/tablet onder Menu) */}
+              <div className="hidden lg:block relative" ref={userDropdownRef}>
                 <button
                   type="button"
                   onClick={() => setUserDropdownOpen(!userDropdownOpen)}
                   aria-expanded={userDropdownOpen}
-                  className={`h-10 flex items-center gap-2 px-3 rounded border-2 border-[#1D1C1A] transition-all cursor-pointer shrink-0 shadow-[2px_2px_0px_rgba(29,28,26,0.9)] ${
+                  className={`h-9 sm:h-10 flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 rounded border-2 border-[#1D1C1A] transition-all cursor-pointer shrink-0 shadow-[2px_2px_0px_rgba(29,28,26,0.9)] ${
                     userDropdownOpen
                       ? 'bg-[#d8e7e2]'
                       : 'bg-[#FAF7F2] hover:bg-[#d8e7e2]'
@@ -301,14 +301,14 @@ export const FestivalLayout: React.FC<FestivalLayoutProps> = ({ children }) => {
                     {authData.user || 'Deon Draijer'}
                   </span>
                   <ChevronDown
-                    className={`w-3.5 h-3.5 text-[#4c5752] transition-transform duration-200 ${
+                    className={`hidden sm:block w-3.5 h-3.5 text-[#4c5752] transition-transform duration-200 ${
                       userDropdownOpen ? 'rotate-180 text-[#006448]' : ''
                     }`}
                   />
                 </button>
 
                 {userDropdownOpen && (
-                  <div className="absolute right-0 mt-2 w-64 bg-[#FCFAF7] border-2 border-[#1D1C1A] rounded-lg shadow-xl py-1 z-50 animate-in fade-in slide-in-from-top-2 duration-150 font-sans">
+                  <div className="fixed inset-x-3 top-16 sm:top-auto sm:inset-x-auto sm:absolute sm:right-0 mt-2 sm:w-64 bg-[#FCFAF7] border-2 border-[#1D1C1A] rounded-lg shadow-xl py-1 z-50 font-sans">
                     <div className="px-4 py-3 border-b border-[#c1d4ce] bg-[#FAF7F2]">
                       <div className="text-xs font-extrabold text-[#1D1C1A] truncate">
                         {authData.user || 'Deon Draijer'}
@@ -378,7 +378,7 @@ export const FestivalLayout: React.FC<FestivalLayoutProps> = ({ children }) => {
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-                className="lg:hidden p-2 rounded border-2 border-[#1D1C1A] bg-[#FAF7F2] text-[#1D1C1A] shadow-[2px_2px_0px_rgba(29,28,26,0.8)] cursor-pointer"
+                className="lg:hidden p-1.5 sm:p-2 rounded border-2 border-[#1D1C1A] bg-[#FAF7F2] text-[#1D1C1A] shadow-[2px_2px_0px_rgba(29,28,26,0.8)] cursor-pointer"
                 aria-label="Menu"
               >
                 {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
@@ -417,8 +417,26 @@ export const FestivalLayout: React.FC<FestivalLayoutProps> = ({ children }) => {
 
         {/* Mobile Menu Dropdown */}
         {mobileMenuOpen && (
-          <div className="lg:hidden border-t-2 border-[#1D1C1A] bg-[#FCFAF7] p-4 space-y-2 shadow-xl">
-            <div className="flex items-center justify-between pb-2 border-b border-[#c1d4ce]">
+          <div className="lg:hidden border-t-2 border-[#1D1C1A] bg-[#FCFAF7] p-4 space-y-2.5 shadow-xl max-h-[calc(100vh-4rem)] overflow-y-auto">
+            {/* Profielblok */}
+            <div className="flex items-center gap-3 p-3 rounded-lg bg-[#FAF7F2] border-2 border-[#1D1C1A] shadow-[2px_2px_0px_rgba(29,28,26,0.9)]">
+              <div className="w-9 h-9 rounded bg-[#caac8e] border-2 border-[#1D1C1A] flex items-center justify-center font-extrabold text-xs text-[#1D1C1A] shrink-0">
+                {initials}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-extrabold text-[#1D1C1A] truncate">
+                  {authData.user || 'Deon Draijer'}
+                </div>
+                <div className="text-[11px] text-[#4c5752] font-medium truncate">
+                  {authData.email || 'beheer@whiskyfestival.nl'}
+                </div>
+              </div>
+              <span className="shrink-0 inline-flex items-center px-2 py-0.5 rounded text-[9px] font-extrabold uppercase tracking-wider bg-[#d8e7e2] text-[#006448] border border-[#8ba198]">
+                {authData.role === 'admin' ? 'Admin' : 'Scanner'}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between pt-1 pb-1 border-b border-[#c1d4ce]">
               <span className="text-xs font-bold text-[#4c5752]">
                 Navigatie {currentFestival.edition}:
               </span>
@@ -467,13 +485,21 @@ export const FestivalLayout: React.FC<FestivalLayoutProps> = ({ children }) => {
                 <QrCode className="w-4 h-4" />
                 <span>Open scanner {currentFestival.city}</span>
               </Link>
+              <Link
+                to="/admin/users"
+                onClick={() => setMobileMenuOpen(false)}
+                className="flex items-center gap-2 px-3 py-2 rounded font-bold text-xs text-[#1D1C1A] bg-[#FAF7F2] border-2 border-[#c1d4ce] hover:border-[#1D1C1A]"
+              >
+                <Users className="w-4 h-4 text-[#006448]" />
+                <span>Beheerders & Team</span>
+              </Link>
               <button
                 type="button"
                 onClick={() => {
                   setMobileMenuOpen(false);
                   handleLogout();
                 }}
-                className="w-full flex items-center gap-2 px-3 py-2 text-xs font-extrabold text-red-800 hover:bg-red-50 hover:text-red-900 rounded"
+                className="w-full flex items-center gap-2 px-3 py-2 text-xs font-extrabold text-red-800 hover:bg-red-50 hover:text-red-900 rounded cursor-pointer"
               >
                 <LogOut className="w-4 h-4 text-red-700" />
                 <span>Veilig Uitloggen</span>
@@ -484,7 +510,7 @@ export const FestivalLayout: React.FC<FestivalLayoutProps> = ({ children }) => {
       </div>
 
       {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 pt-6 sm:pt-8 lg:pt-8 pb-3 sm:pb-6 lg:pb-8">
+      <main className="flex-1 min-w-0 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 pt-14 sm:pt-16 md:pt-20 lg:pt-8 pb-3 sm:pb-6 lg:pb-8">
         {children}
       </main>
 
@@ -492,58 +518,58 @@ export const FestivalLayout: React.FC<FestivalLayoutProps> = ({ children }) => {
       <Footer className="pb-24 lg:pb-8" />
 
       {/* Mobile Bottom Dock Bar */}
-      <div className="lg:hidden fixed bottom-0 left-0 right-0 z-50 bg-[#FCFAF7] border-t-2 border-[#1D1C1A] px-2 py-1.5 shadow-[0px_-4px_10px_rgba(0,0,0,0.08)] flex items-center justify-around">
+      <div className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-[#FCFAF7] border-t-2 border-[#1D1C1A] px-1 sm:px-2 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] shadow-[0px_-4px_10px_rgba(0,0,0,0.08)] grid grid-cols-6 gap-0.5 items-center">
         <Link
           to={`/admin/festival/${cityId}`}
-          className={`flex flex-col items-center py-1 px-2 rounded font-extrabold text-[10px] ${
+          className={`flex flex-col items-center py-1 px-0.5 sm:px-2 min-w-0 rounded font-extrabold text-[9px] sm:text-[10px] ${
             location.pathname === `/admin/festival/${cityId}` || location.pathname === `/admin/festival/${cityId}/overview`
               ? theme.iconColor
               : 'text-[#4c5752]'
           }`}
         >
-          <LayoutDashboard className="w-4 h-4 mb-0.5" />
-          <span>Overzicht</span>
+          <LayoutDashboard className="w-4 h-4 mb-0.5 shrink-0" />
+          <span className="truncate w-full text-center">Overzicht</span>
         </Link>
         <Link
           to={`/admin/festival/${cityId}/orders`}
-          className={`flex flex-col items-center py-1 px-2 rounded font-extrabold text-[10px] ${
+          className={`flex flex-col items-center py-1 px-0.5 sm:px-2 min-w-0 rounded font-extrabold text-[9px] sm:text-[10px] ${
             location.pathname.includes('/orders') ? theme.iconColor : 'text-[#4c5752]'
           }`}
         >
-          <ShoppingBag className="w-4 h-4 mb-0.5" />
-          <span>Orders</span>
+          <ShoppingBag className="w-4 h-4 mb-0.5 shrink-0" />
+          <span className="truncate w-full text-center">Orders</span>
         </Link>
         <Link
           to={`/admin/festival/${cityId}/inventory`}
-          className={`flex flex-col items-center py-1 px-2 rounded font-extrabold text-[10px] ${
+          className={`flex flex-col items-center py-1 px-0.5 sm:px-2 min-w-0 rounded font-extrabold text-[9px] sm:text-[10px] ${
             location.pathname.includes('/inventory') ? theme.iconColor : 'text-[#4c5752]'
           }`}
         >
-          <Layers className="w-4 h-4 mb-0.5" />
-          <span>Zalen</span>
+          <Layers className="w-4 h-4 mb-0.5 shrink-0" />
+          <span className="truncate w-full text-center">Zalen</span>
         </Link>
         <Link
           to={`/admin/festival/${cityId}/door`}
-          className={`flex flex-col items-center py-1 px-2 rounded font-extrabold text-[10px] ${
+          className={`flex flex-col items-center py-1 px-0.5 sm:px-2 min-w-0 rounded font-extrabold text-[9px] sm:text-[10px] ${
             location.pathname.includes('/door') ? theme.iconColor : 'text-[#4c5752]'
           }`}
         >
-          <Activity className="w-4 h-4 mb-0.5" />
-          <span>Deur</span>
+          <Activity className="w-4 h-4 mb-0.5 shrink-0" />
+          <span className="truncate w-full text-center">Deur</span>
         </Link>
         <Link
           to={`/admin/festival/${cityId}/scan`}
-          className={`flex flex-col items-center py-1 px-3 rounded-lg font-extrabold text-[10px] ${theme.activeTabBg} border border-[#1D1C1A] shadow-[1px_1px_0px_rgba(29,28,26,0.9)]`}
+          className={`flex flex-col items-center py-1 px-0.5 sm:px-2 min-w-0 rounded-lg font-extrabold text-[9px] sm:text-[10px] ${theme.activeTabBg} border border-[#1D1C1A] shadow-[1px_1px_0px_rgba(29,28,26,0.9)]`}
         >
-          <QrCode className="w-4 h-4 mb-0.5" />
-          <span>Scanner</span>
+          <QrCode className="w-4 h-4 mb-0.5 shrink-0" />
+          <span className="truncate w-full text-center">Scanner</span>
         </Link>
         <Link
           to="/admin"
-          className="flex flex-col items-center py-1 px-2 rounded font-extrabold text-[10px] text-[#4c5752]"
+          className="flex flex-col items-center py-1 px-0.5 sm:px-2 min-w-0 rounded font-extrabold text-[9px] sm:text-[10px] text-[#4c5752]"
         >
-          <ArrowLeft className="w-4 h-4 mb-0.5" />
-          <span>Cockpit</span>
+          <ArrowLeft className="w-4 h-4 mb-0.5 shrink-0" />
+          <span className="truncate w-full text-center">Cockpit</span>
         </Link>
       </div>
     </div>

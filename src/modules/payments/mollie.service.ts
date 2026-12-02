@@ -231,6 +231,7 @@ export class MollieService {
         }
 
         const payment = await client.payments.create(paymentPayload);
+        this.clearRecentPaymentsCache();
 
         return {
           paymentId: payment.id,
@@ -260,6 +261,7 @@ export class MollieService {
       webhookUrl: options.webhookUrl,
       createdAt: new Date().toISOString(),
     });
+    this.clearRecentPaymentsCache();
 
     return {
       paymentId: mockPaymentId,
@@ -351,6 +353,7 @@ export class MollieService {
     sandbox.status = 'paid';
     sandbox.paidAt = new Date().toISOString();
     sandbox.paymentMethod = paymentMethod;
+    this.clearRecentPaymentsCache();
 
     return {
       success: true,
@@ -460,6 +463,13 @@ export class MollieService {
     return merged;
   }
 
+  private static recentPaymentsCache = new Map<string, { expiresAt: number; data: any[] }>();
+  private static recentPaymentsInFlight = new Map<string, Promise<any[]>>();
+
+  static clearRecentPaymentsCache(): void {
+    this.recentPaymentsCache.clear();
+  }
+
   /**
    * List recent payments from Mollie API to ensure live sync with Mollie Dashboard
    */
@@ -479,13 +489,36 @@ export class MollieService {
       mode = maybeMode;
     }
 
-    if (festivalId === 'all') {
-      return this.listAllRecentPayments(limit, mode);
+    const cacheKey = `${festivalId}:${mode || 'auto'}:${limit}`;
+    const now = Date.now();
+    const cached = this.recentPaymentsCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+      return cached.data;
     }
 
-    const apiKey = this.getApiKey(festivalId, mode);
-    if (!apiKey) return [];
-    return this.fetchPaymentsByKey(apiKey, limit, festivalId);
+    const inFlight = this.recentPaymentsInFlight.get(cacheKey);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const promise = (async () => {
+      if (festivalId === 'all') {
+        return this.listAllRecentPayments(limit, mode);
+      }
+      const apiKey = this.getApiKey(festivalId, mode);
+      if (!apiKey) return [];
+      return this.fetchPaymentsByKey(apiKey, limit, festivalId);
+    })()
+      .then((data) => {
+        this.recentPaymentsCache.set(cacheKey, { expiresAt: Date.now() + 15_000, data });
+        return data;
+      })
+      .finally(() => {
+        this.recentPaymentsInFlight.delete(cacheKey);
+      });
+
+    this.recentPaymentsInFlight.set(cacheKey, promise);
+    return promise;
   }
 
   /**
@@ -562,6 +595,7 @@ export class MollieService {
         }
 
         await client.payments.update(paymentId, { metadata: mergedMeta });
+        this.clearRecentPaymentsCache();
         console.info(`[Mollie Sync] Succesvol metadata bijgewerkt voor betaling ${paymentId} (${mergedMeta.orderNumber || ''})`);
         return true;
       } catch (err: any) {

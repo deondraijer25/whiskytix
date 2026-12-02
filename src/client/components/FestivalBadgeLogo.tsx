@@ -36,12 +36,12 @@ export const FestivalBadgeLogo: React.FC<FestivalBadgeLogoProps> = ({
 
   return (
     <div
-      className={`relative z-30 shrink-0 transition-transform duration-200 hover:scale-105 filter drop-shadow-[0_4px_10px_rgba(29,28,26,0.22)] cursor-pointer top-4 sm:top-5 md:top-6 ${className}`}
+      className={`relative z-30 shrink-0 transition-transform duration-200 hover:scale-105 filter drop-shadow-[0_4px_10px_rgba(29,28,26,0.22)] cursor-pointer top-3 sm:top-5 md:top-6 ${className}`}
     >
       <img
         src={logoSrc}
         alt={altText}
-        className="w-20 sm:w-24 md:w-28 h-auto object-contain block select-none pointer-events-auto"
+        className="w-16 sm:w-24 md:w-28 h-auto object-contain block select-none pointer-events-auto"
       />
     </div>
   );

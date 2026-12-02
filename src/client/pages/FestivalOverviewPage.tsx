@@ -251,7 +251,7 @@ export const FestivalOverviewPage: React.FC = () => {
                 €
               </div>
             </div>
-            <div className={`text-lg sm:text-2xl lg:text-3xl font-extrabold ${theme.accentText} tracking-tight`}>
+            <div className={`text-base sm:text-2xl lg:text-3xl font-extrabold ${theme.accentText} tracking-tight leading-tight break-words`}>
               € {(totalRevenueCents / 100).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </div>
             <div className="mt-1 text-xs font-medium text-[#4c5752] truncate">
@@ -433,82 +433,150 @@ export const FestivalOverviewPage: React.FC = () => {
             </div>
           </div>
         ) : (
-          <div className="bg-[#FCFAF7] border-2 border-[#1D1C1A] rounded-lg shadow-[3px_3px_0px_rgba(29,28,26,0.9)] overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-[#FAF7F2] border-b-2 border-[#1D1C1A] text-[#4c5752] font-bold">
-                  <th className="py-2.5 px-3">Order</th>
-                  <th className="py-2.5 px-3">Klant</th>
-                  <th className="py-2.5 px-3 text-center">Tickets</th>
-                  <th className="py-2.5 px-3">Bedrag</th>
-                  <th className="py-2.5 px-3">Status</th>
-                  <th className="py-2.5 px-3 text-right">Actie</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#c1d4ce]">
-                {orders.slice(0, 8).map((order) => {
-                  const ticketCount = (() => {
-                    const tCount = order.tickets ? order.tickets.length : 0;
-                    const summaryCount = order.itemsSummary
-                      ? order.itemsSummary.split(',').reduce((sum: number, p: string) => {
-                          const m = p.match(/(\d+)x/i);
-                          return sum + (m ? parseInt(m[1], 10) : 1);
-                        }, 0)
-                      : 0;
-                    const itemsCount = Array.isArray(order.items)
-                      ? order.items.reduce((sum: number, it: any) => sum + (Number(it.quantity || it.qty) || 1), 0)
-                      : 0;
-                    return Math.max(tCount, summaryCount, itemsCount, 1);
-                  })();
+          <>
+            {/* Mobile Order Cards (< md) */}
+            <div className="block md:hidden space-y-2.5">
+              {orders.slice(0, 8).map((order) => {
+                const ticketCount = (() => {
+                  const tCount = order.tickets ? order.tickets.length : 0;
+                  const summaryCount = order.itemsSummary
+                    ? order.itemsSummary.split(',').reduce((sum: number, p: string) => {
+                        const m = p.match(/(\d+)x/i);
+                        return sum + (m ? parseInt(m[1], 10) : 1);
+                      }, 0)
+                    : 0;
+                  const itemsCount = Array.isArray(order.items)
+                    ? order.items.reduce((sum: number, it: any) => sum + (Number(it.quantity || it.qty) || 1), 0)
+                    : 0;
+                  return Math.max(tCount, summaryCount, itemsCount, 1);
+                })();
 
-                  return (
-                  <tr
+                return (
+                  <div
                     key={order.id}
-                    className="hover:bg-[#FAF7F2] transition-colors cursor-pointer"
                     onClick={() => setSelectedOrder(order)}
+                    className="bg-[#FCFAF7] border-2 border-[#1D1C1A] rounded-lg p-3.5 shadow-[3px_3px_0px_rgba(29,28,26,0.9)] space-y-2 active:bg-[#FAF7F2] cursor-pointer"
                   >
-                    <td className={`py-2.5 px-3 font-mono font-extrabold ${theme.accentText}`}>
-                      {order.orderNumber}
-                    </td>
-                    <td className="py-2.5 px-3 font-bold text-[#1D1C1A]">
-                      {order.customerName}
-                    </td>
-                    <td className="py-2.5 px-3 text-center">
-                      <span className="font-extrabold text-xs bg-[#FAF7F2] border border-[#c1d4ce] px-2.5 py-0.5 rounded text-[#1D1C1A]">
-                        {ticketCount}
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className={`font-sans tabular-nums font-extrabold text-xs ${theme.accentText}`}>
+                        {order.orderNumber}
                       </span>
-                    </td>
-                    <td className="py-2.5 px-3 font-extrabold text-[#1D1C1A]">
-                      € {(order.totalCents / 100).toFixed(2).replace('.', ',')}
-                    </td>
-                    <td className="py-2.5 px-3">
                       {order.status === 'paid' ? (
-                        <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full border border-emerald-300">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full border border-emerald-300">
                           <CheckCircle2 className="w-3 h-3" /> Betaald
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full border border-amber-300">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full border border-amber-300">
                           In afwachting
                         </span>
                       )}
-                    </td>
-                    <td className="py-2.5 px-3 text-right">
+                    </div>
+                    <div className="font-bold text-sm text-[#1D1C1A] break-words">
+                      {order.customerName}
+                    </div>
+                    <div className="pt-2 border-t border-[#c1d4ce] flex items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2">
+                        <span className="font-extrabold text-sm text-[#1D1C1A]">
+                          € {(order.totalCents / 100).toFixed(2).replace('.', ',')}
+                        </span>
+                        <span className="font-extrabold text-[11px] bg-[#FAF7F2] border border-[#c1d4ce] px-2 py-0.5 rounded text-[#1D1C1A]">
+                          {ticketCount} {ticketCount === 1 ? 'ticket' : 'tickets'}
+                        </span>
+                      </div>
                       <button
+                        type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           setSelectedOrder(order);
                         }}
-                        className="btn-letterpress-gold px-2.5 py-0.5 rounded text-xs font-bold cursor-pointer"
+                        className="btn-letterpress-gold px-3 py-1.5 rounded text-xs font-bold cursor-pointer"
                       >
                         Details
                       </button>
-                    </td>
-                  </tr>
+                    </div>
+                  </div>
                 );
               })}
-              </tbody>
-            </table>
-          </div>
+            </div>
+
+            {/* Desktop Orders Table (>= md) */}
+            <div className="hidden md:block bg-[#FCFAF7] border-2 border-[#1D1C1A] rounded-lg shadow-[3px_3px_0px_rgba(29,28,26,0.9)] overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-[#FAF7F2] border-b-2 border-[#1D1C1A] text-[#4c5752] font-bold">
+                    <th className="py-2.5 px-3">Order</th>
+                    <th className="py-2.5 px-3">Klant</th>
+                    <th className="py-2.5 px-3 text-center">Tickets</th>
+                    <th className="py-2.5 px-3">Bedrag</th>
+                    <th className="py-2.5 px-3">Status</th>
+                    <th className="py-2.5 px-3 text-right">Actie</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#c1d4ce]">
+                  {orders.slice(0, 8).map((order) => {
+                    const ticketCount = (() => {
+                      const tCount = order.tickets ? order.tickets.length : 0;
+                      const summaryCount = order.itemsSummary
+                        ? order.itemsSummary.split(',').reduce((sum: number, p: string) => {
+                            const m = p.match(/(\d+)x/i);
+                            return sum + (m ? parseInt(m[1], 10) : 1);
+                          }, 0)
+                        : 0;
+                      const itemsCount = Array.isArray(order.items)
+                        ? order.items.reduce((sum: number, it: any) => sum + (Number(it.quantity || it.qty) || 1), 0)
+                        : 0;
+                      return Math.max(tCount, summaryCount, itemsCount, 1);
+                    })();
+
+                    return (
+                    <tr
+                      key={order.id}
+                      className="hover:bg-[#FAF7F2] transition-colors cursor-pointer"
+                      onClick={() => setSelectedOrder(order)}
+                    >
+                      <td className={`py-2.5 px-3 font-sans tabular-nums font-extrabold ${theme.accentText}`}>
+                        {order.orderNumber}
+                      </td>
+                      <td className="py-2.5 px-3 font-bold text-[#1D1C1A]">
+                        {order.customerName}
+                      </td>
+                      <td className="py-2.5 px-3 text-center">
+                        <span className="font-extrabold text-xs bg-[#FAF7F2] border border-[#c1d4ce] px-2.5 py-0.5 rounded text-[#1D1C1A]">
+                          {ticketCount}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 font-extrabold text-[#1D1C1A]">
+                        € {(order.totalCents / 100).toFixed(2).replace('.', ',')}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        {order.status === 'paid' ? (
+                          <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full border border-emerald-300">
+                            <CheckCircle2 className="w-3 h-3" /> Betaald
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full border border-amber-300">
+                            In afwachting
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 text-right">
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedOrder(order);
+                          }}
+                          className="btn-letterpress-gold px-2.5 py-0.5 rounded text-xs font-bold cursor-pointer"
+                        >
+                          Details
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
 
