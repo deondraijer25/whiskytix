@@ -93,4 +93,26 @@ export async function registerCatalogRoutes(server: FastifyInstance): Promise<vo
       });
     }
   });
+
+  /**
+   * 5. GET /api/stands
+   * Haalt de actuele standhouders op (gecachet of live uit GHL custom_objects.festival_standhouders)
+   */
+  server.get('/api/stands', async (request, reply) => {
+    try {
+      const query = (request.query || {}) as { city?: string; refresh?: string };
+      const forceRefresh = query.refresh === 'true' || query.refresh === '1';
+      const result = await GhlCatalogService.getStands(query.city, forceRefresh);
+      if (!forceRefresh) {
+        reply.header('Cache-Control', 'public, s-maxage=10, stale-while-revalidate=30');
+      }
+      return reply.send(result);
+    } catch (err: any) {
+      server.log.error(err);
+      return reply.status(500).send({
+        success: false,
+        error: 'Fout bij ophalen standhouders: ' + err.message,
+      });
+    }
+  });
 }

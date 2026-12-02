@@ -466,9 +466,126 @@ export class GhlCatalogService {
   }
 
   /**
+   * Haalt alle standhouders op uit GHL Custom Object (custom_objects.festival_standhouders)
+   * met 15s in-memory cache voor snelle live synchronisatie op de festivalwebsites.
+   */
+  static async getStands(
+    cityFilter?: string,
+    forceRefresh = false
+  ): Promise<{
+    success: boolean;
+    source: 'ghl_live' | 'cache';
+    timestamp: string;
+    totalRecords: number;
+    items: Array<{
+      recordId: string;
+      id: string;
+      city: 'gent' | 'denhaag' | 'amsterdam';
+      name: string;
+      category: string;
+      brands: string[];
+      description: string;
+      hall: string;
+      isNotOnMap: boolean;
+      isAvailable: boolean;
+    }>;
+  }> {
+    const now = Date.now();
+    const ghlStandsCache = (GhlCatalogService as any).__standsCache as
+      | { timestamp: number; items: any[] }
+      | undefined;
+
+    let allStands: any[];
+    let source: 'ghl_live' | 'cache' = 'cache';
+
+    if (!forceRefresh && ghlStandsCache && now - ghlStandsCache.timestamp < CACHE_TTL_MS) {
+      allStands = ghlStandsCache.items;
+    } else {
+      source = 'ghl_live';
+      const standsObjectKey = 'custom_objects.festival_standhouders';
+      const searchUrl = `${GHL_API_BASE}/objects/${standsObjectKey}/records/search`;
+      const rawRecords: any[] = [];
+      let page = 1;
+
+      while (page <= 5) {
+        const res = await fetch(searchUrl, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${GHL_API_KEY}`,
+            Version: '2021-07-28',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            locationId: GHL_LOCATION_ID,
+            page,
+            pageLimit: 100,
+            searchAfter: [],
+          }),
+        });
+        if (!res.ok) break;
+        const json: any = await res.json();
+        const batch = json.customObjectRecords || json.records || [];
+        if (!Array.isArray(batch) || batch.length === 0) break;
+        rawRecords.push(...batch);
+        if (batch.length < 100) break;
+        page += 1;
+      }
+
+      allStands = rawRecords.map((r: any) => {
+        const p = r.properties || r;
+        const rawBrands = p.brands || '';
+        const brands = Array.isArray(rawBrands)
+          ? rawBrands.map((b: any) => String(b).trim()).filter(Boolean)
+          : String(rawBrands)
+              .split(',')
+              .map((b: string) => b.trim())
+              .filter(Boolean);
+        const name = String(p.name || 'Standhouder').trim();
+        const isNotOnMap = parseGhlBoolean(p.is_not_on_map);
+        const isAvailable =
+          parseGhlBoolean(p.is_available) || name.toLowerCase().includes('nog te verkopen');
+        const city = resolveCity(String(p.festival_city || p.festival_slug || ''));
+
+        return {
+          recordId: r.id,
+          id: String(p.stand_id || r.id).trim(),
+          city,
+          name,
+          category: String(p.category || 'world').toLowerCase().trim(),
+          brands,
+          description: String(p.stand_description || p.description || '').trim(),
+          hall: String(p.hall || (isNotOnMap ? 'Niet op plattegrond' : '')).trim(),
+          isNotOnMap,
+          isAvailable,
+        };
+      });
+
+      (GhlCatalogService as any).__standsCache = {
+        timestamp: now,
+        items: allStands,
+      };
+    }
+
+    let filtered = allStands;
+    if (cityFilter && cityFilter !== 'all') {
+      const targetCity = resolveCity(cityFilter);
+      filtered = allStands.filter((s) => s.city === targetCity);
+    }
+
+    return {
+      success: true,
+      source,
+      timestamp: new Date(now).toISOString(),
+      totalRecords: filtered.length,
+      items: filtered,
+    };
+  }
+
+  /**
    * Leegt de catalogus cache (alleen bij handmatige admin refresh)
    */
   static clearCache() {
     inMemoryCache = null;
+    (GhlCatalogService as any).__standsCache = undefined;
   }
 }
