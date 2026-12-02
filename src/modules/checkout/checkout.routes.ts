@@ -934,7 +934,7 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
       amsterdam: { primary: '#8C0223', primaryLight: '#FEE2E2', badgeBorder: '#FCA5A5', venue: 'Amsterdam Venue', gradient: 'linear-gradient(90deg, #8C0223 0%, #B91C3C 50%, #8C0223 100%)' },
     };
     const city = cityConfig[order.festivalId || 'gent'] || cityConfig.gent;
-    const apiBase = `${request.protocol}://${request.headers.host || 'whiskytix-r1qq.vercel.app'}`;
+    const apiBase = `${request.protocol}://${request.headers.host || 'whiskytix.whiskyfestival.nl'}`;
 
     const isPaid = order.status === 'paid';
     let ticketsHtml = '';
@@ -2351,7 +2351,7 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
        }
        const syncRes = await GhlSyncService.syncPaidOrder(
          order,
-         process.env.PUBLIC_API_URL || 'https://whiskytix-r1qq.vercel.app',
+         process.env.PUBLIC_API_URL || 'https://whiskytix.whiskyfestival.nl',
          { skipInventoryIncrement: true }
        );
        if (!syncRes.success) {

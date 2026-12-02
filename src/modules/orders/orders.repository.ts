@@ -1897,7 +1897,7 @@ export class OrdersRepository {
     }
 
     // Sync tag update to GHL in background
-    const baseUrl = params.publicBaseUrl || 'https://whiskytix-r1qq.vercel.app';
+    const baseUrl = params.publicBaseUrl || 'https://whiskytix.whiskyfestival.nl';
     GhlSyncService.syncTicketSwap({
       customerEmail: order.customerEmail,
       orderNumber: order.orderNumber,
