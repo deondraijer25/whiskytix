@@ -145,7 +145,7 @@ export class GhlSyncService {
    */
   static async syncPaidOrder(
     order: StoredOrder,
-    publicBaseUrl = process.env.PUBLIC_API_URL || 'https://whiskytix-r1qq.vercel.app',
+    publicBaseUrl = process.env.PUBLIC_API_URL || 'https://whiskytix.whiskyfestival.nl',
     options?: { skipInventoryIncrement?: boolean }
   ): Promise<GhlSyncResult> {
     if (!GHL_API_KEY) {
