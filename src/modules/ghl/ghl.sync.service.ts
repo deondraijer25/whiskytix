@@ -390,7 +390,7 @@ export class GhlSyncService {
         const patchPayload = {
           properties: {
             sold: newSold,
-            ...(isSoldOut ? { is_sold_out: 'ja', status_badge: 'sold-out' } : {}),
+            ...(isSoldOut ? { is_sold_out: 'ja', status_badge: 'sold_out' } : {}),
           },
         };
 

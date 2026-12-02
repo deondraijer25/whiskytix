@@ -288,7 +288,12 @@ export class GhlCatalogService {
       const ghlSold = parseInt(p.sold, 10) || 0;
       const dbSold = r.id ? (dbPaidByTicketId.get(String(r.id)) || 0) : 0;
       const sold = Math.max(ghlSold, dbSold);
-      const isSoldOut = parseGhlBoolean(p.is_sold_out) || (capacity > 0 && sold >= capacity);
+      const rawBadge = String(p.status_badge || '').toLowerCase().trim();
+      const isSoldOut =
+        parseGhlBoolean(p.is_sold_out) ||
+        rawBadge === 'sold_out' ||
+        rawBadge === 'sold-out' ||
+        (capacity > 0 && sold >= capacity);
 
       const rawCity = p.festival_city || p.festival_slug || p.city || 'gent';
       const city = resolveCity(rawCity);
@@ -336,8 +341,10 @@ export class GhlCatalogService {
         isSoldOut,
         statusText: isSoldOut
           ? 'Uitverkocht'
-          : p.status_badge === 'hidden'
+          : rawBadge === 'hidden'
           ? 'Concept (Verborgen)'
+          : rawBadge === 'selling_fast'
+          ? 'selling-fast'
           : p.status_badge || undefined,
         bookingType: p.booking_type || 'vrij_te_boeken',
         day: p.day || 'all',
@@ -419,7 +426,7 @@ export class GhlCatalogService {
     }
     if (typeof updates.isSoldOut === 'boolean') {
       properties.is_sold_out = updates.isSoldOut ? 'ja' : 'nee';
-      properties.status_badge = updates.isSoldOut ? 'sold-out' : 'none';
+      properties.status_badge = updates.isSoldOut ? 'sold_out' : 'none';
     }
 
     if (Object.keys(properties).length === 0) {
