@@ -5,8 +5,7 @@ Deze stijlgids is bindend voor alle frontend componenten, pagina's, modals, drop
 ## 1. Typografie & Lettertypen
 - **Primaire UI Font**: Altijd `Plus Jakarta Sans` (`font-sans`).
 - **Headings & Body**: Zorg dat `body` en alle containers `font-sans` overerven.
-- **Geen onbedoeld monospace**: Gebruik `font-mono` **uitsluitend** voor verificatiehashes, raw QR payloads of database UUID's. Gebruik **nooit** `font-mono` voor e-mailadressen, gebruikersnamen, formuliervelden of reguliere statuslabels in popups en navigatie.
-- **Display Font**: `Rye` (`font-display`) uitsluitend decoratief voor whisky-vintage koppen waar expliciet gewenst.
+- **Geen onbedoeld monospace**: Gebruik `font-mono` **uitsluitend** voor verificatiehashes, raw QR payloads of database UUID's. Mensleesbare order-, ticket- en kortingscodes (`#WF-...`) gebruiken altijd `font-sans tabular-nums`. Gebruik **nooit** `font-mono` voor e-mailadressen, gebruikersnamen, formuliervelden of reguliere statuslabels in popups en navigatie.
 
 ## 2. Kleurenpalet (Heritage Festival Palette)
 - **Deep Emerald (Merkkleur)**: `#006448` (knoppen, actieve tabs, accents)
@@ -17,6 +16,7 @@ Deze stijlgids is bindend voor alle frontend componenten, pagina's, modals, drop
 - **Border Sage**: `#c1d4ce` (subtiele dividers, secundaire randen)
 - **Border Dark**: `#8ba198` (badges, tags)
 - **Whisky Gold**: `#caac8e` en `#e4d5c4` (accenten, highlights, avatar badges)
+- **IWS Society Brown**: `#774d35` en `#fff5dc` (officiële accentkleuren voor International Whisky Society / Conscribo badges en hubs)
 
 ## 3. Tactiele Letterpress Knoppen & Kaarten (Den Haag Stijl)
 - **Knoppen**:

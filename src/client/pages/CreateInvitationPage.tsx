@@ -346,7 +346,7 @@ export const CreateInvitationPage: React.FC = () => {
                 <label className="block text-xs font-extrabold uppercase text-[#1D1C1A] mb-1">
                   Aantal Kaarten
                 </label>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {[1, 2, 4].map((num) => (
                     <button
                       key={num}

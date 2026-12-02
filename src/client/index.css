@@ -12,11 +12,24 @@
   --color-whisky-border: #c1d4ce;
   --color-whisky-border-dark: #8ba198;
   --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-  --font-display: 'Rye', Georgia, serif;
+}
+
+html, body {
+  overflow-x: clip;
+  max-width: 100%;
 }
 
 html, body, button, input, select, textarea {
   font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+}
+
+/* Prevent iOS Safari auto-zoom on form controls below 16px on mobile (< 640px) */
+@media (max-width: 639px) {
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
 }
 
 /* Den Haag Letterpress Tactile Button */

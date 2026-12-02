@@ -436,7 +436,7 @@ export const OrderDetailDrawer: React.FC<OrderDetailDrawerProps> = ({ order, cit
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden flex justify-end bg-black/50 backdrop-blur-xs transition-opacity animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-[60] overflow-hidden flex justify-end bg-black/50 backdrop-blur-xs transition-opacity animate-in fade-in duration-200">
       <div className="w-full sm:max-w-xl bg-[#FCFAF7] border-l-2 sm:border-l-3 border-[#1D1C1A] shadow-2xl h-full flex flex-col justify-between overflow-hidden">
         {/* Drawer Header */}
         <div className={`p-4 sm:p-6 ${theme.headerBg} text-white border-b-2 border-[#1D1C1A] flex items-center justify-between shrink-0`}>
@@ -631,7 +631,7 @@ export const OrderDetailDrawer: React.FC<OrderDetailDrawerProps> = ({ order, cit
                       }`}
                     >
                       {/* Top Row: Ticket Code & Attendee + Status Badge */}
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                           <span
                             className={`font-mono text-xs font-extrabold px-2 py-0.5 rounded border shrink-0 ${
@@ -696,8 +696,8 @@ export const OrderDetailDrawer: React.FC<OrderDetailDrawerProps> = ({ order, cit
 
                       {/* Bottom Row: Actions Bar */}
                       {isValid && (
-                        <div className="pt-2 border-t border-[#c1d4ce]/70 flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
+                        <div className="pt-2 border-t border-[#c1d4ce]/70 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <a
                               href={`/api/tickets/${encodeURIComponent(t.code.replace('#', ''))}/pdf?city=${resolvedCityKey}&name=${encodeURIComponent(t.attendeeName)}&title=${encodeURIComponent(t.session)}&date=${encodeURIComponent(t.dateStr || '')}&time=${encodeURIComponent(t.timeStr || '')}&orderNumber=${encodeURIComponent(order.orderNumber)}`}
                               target="_blank"
@@ -801,8 +801,8 @@ export const OrderDetailDrawer: React.FC<OrderDetailDrawerProps> = ({ order, cit
 
         {/* Inline Omruil Modal */}
         {swapModalTicket && (
-          <div className="fixed inset-0 z-60 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-            <div className="bg-[#FCFAF7] border-3 border-[#1D1C1A] rounded-lg shadow-[6px_6px_0px_rgba(29,28,26,0.9)] max-w-2xl w-full p-5 sm:p-6 animate-in zoom-in-95 duration-150 my-6 flex flex-col max-h-[92vh]">
+          <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+            <div className="bg-[#FCFAF7] border-2 border-[#1D1C1A] rounded-lg shadow-[6px_6px_0px_rgba(29,28,26,0.9)] max-w-2xl w-full p-5 sm:p-6 animate-in zoom-in-95 duration-150 my-6 flex flex-col max-h-[92vh]">
               {/* Header */}
               <div className="flex items-center justify-between pb-3 border-b-2 border-[#1D1C1A] shrink-0">
                 <div className="flex items-center gap-2.5">
@@ -854,7 +854,7 @@ export const OrderDetailDrawer: React.FC<OrderDetailDrawerProps> = ({ order, cit
                     {selectedSwapItem ? (
                       <>
                         <div className="text-xs flex items-center gap-1.5">
-                          <span className="font-mono font-black text-[#006448]">Nieuwe QR-code</span>
+                          <span className="font-sans font-black text-[#006448]">Nieuwe QR-code</span>
                           {selectedSwapItem.isSoldOut ? (
                             <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-[#FAF0E6] text-[#8C3A00] border border-[#E0B896]">
                               Directie Vrijstelling
@@ -1096,8 +1096,8 @@ export const OrderDetailDrawer: React.FC<OrderDetailDrawerProps> = ({ order, cit
 
         {/* Modal: Ticket of Masterclass toevoegen (Kosteloos verstrekt) */}
         {showAddTicketModal && (
-          <div className="fixed inset-0 z-60 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-            <div className="bg-[#FCFAF7] border-3 border-[#1D1C1A] rounded-lg shadow-[6px_6px_0px_rgba(29,28,26,0.9)] max-w-2xl w-full p-5 sm:p-6 animate-in zoom-in-95 duration-150 my-6 flex flex-col max-h-[92vh]">
+          <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+            <div className="bg-[#FCFAF7] border-2 border-[#1D1C1A] rounded-lg shadow-[6px_6px_0px_rgba(29,28,26,0.9)] max-w-2xl w-full p-5 sm:p-6 animate-in zoom-in-95 duration-150 my-6 flex flex-col max-h-[92vh]">
               {/* Modal Header */}
               <div className="flex items-center justify-between pb-3 border-b-2 border-[#1D1C1A] shrink-0">
                 <div className="flex items-center gap-2.5">
@@ -1143,7 +1143,7 @@ export const OrderDetailDrawer: React.FC<OrderDetailDrawerProps> = ({ order, cit
                     </label>
 
                     {/* Filter Tabs (NO emojis) */}
-                    <div className="flex items-center gap-1 bg-[#FAF7F2] p-1 border-2 border-[#1D1C1A] rounded">
+                    <div className="flex flex-wrap items-center gap-1 bg-[#FAF7F2] p-1 border-2 border-[#1D1C1A] rounded">
                       <button
                         type="button"
                         onClick={() => {

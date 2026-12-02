@@ -846,8 +846,93 @@ export const IwsMembersPage: React.FC = () => {
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+          <>
+            {/* Mobiele Ledenkaarten (< md) */}
+            <div className="block md:hidden divide-y divide-[#c1d4ce]">
+              {paginatedMembers.map((member) => {
+                const fullDisplay = [
+                  member.aanhef,
+                  member.voorletters,
+                  member.roepnaam ? `(${member.roepnaam})` : '',
+                  member.tussenvoegsel,
+                  member.achternaam,
+                ]
+                  .filter(Boolean)
+                  .join(' ');
+
+                return (
+                  <div
+                    key={member.id}
+                    onClick={() => setSelectedMember(member)}
+                    className="p-3.5 space-y-2 active:bg-[#FAF7F2] cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded font-extrabold text-xs bg-[#FAF7F2] border border-[#1D1C1A] text-[#1D1C1A]">
+                          #{member.lidnummer}
+                        </span>
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded text-[10px] font-extrabold border ${getMembershipBadgeStyle(
+                            member.typeLidmaatschap
+                          )}`}
+                        >
+                          {member.typeLidmaatschap}
+                        </span>
+                        {member.isManual && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-[#fff5dc] text-[#774d35] border border-[#774d35]">
+                            Nieuw
+                          </span>
+                        )}
+                      </div>
+                      {member.status === 'actief' ? (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-[#d8e7e2] text-[#006448] border border-[#8ba198]">
+                          <CheckCircle2 className="w-3 h-3" />
+                          Actief
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-red-100 text-red-800 border border-red-300">
+                          <XCircle className="w-3 h-3" />
+                          Verlopen
+                        </span>
+                      )}
+                    </div>
+
+                    <div>
+                      <div className="font-extrabold text-sm text-[#1D1C1A] break-words">
+                        {fullDisplay || member.volledigeNaam}
+                      </div>
+                      {member.email && (
+                        <div className="text-xs text-[#4c5752] break-all">{member.email}</div>
+                      )}
+                      <div className="text-[11px] text-[#4c5752]">
+                        {[member.postcode, member.plaats].filter(Boolean).join(' ') || '—'}
+                      </div>
+                    </div>
+
+                    <div className="pt-2 border-t border-[#c1d4ce]/70 flex items-center justify-between gap-2 flex-wrap text-xs">
+                      <span className="font-extrabold text-[#1D1C1A]">
+                        {formatEuro(member.totaalBedrag)}
+                      </span>
+                      {member.claim ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-extrabold bg-[#774d35] text-[#fff5dc] border border-[#1D1C1A]">
+                          Geclaimd: {member.claim.festivalName}
+                        </span>
+                      ) : member.status === 'actief' ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-extrabold bg-[#d8e7e2] text-[#006448] border border-[#8ba198]">
+                          Beschikbaar (1x)
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-[#4c5752]">Niet actief</span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Ledentabel (>= md) */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-[#FAF7F2] border-b-2 border-[#1D1C1A] text-[11px] font-extrabold uppercase tracking-wider text-[#4c5752]">
                   <th className="py-3 px-3 sm:px-4">Lidnr.</th>
@@ -1000,9 +1085,10 @@ export const IwsMembersPage: React.FC = () => {
                     </tr>
                   );
                 })}
-              </tbody>
-            </table>
-          </div>
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
 
         {/* Pagination Footer */}
@@ -1054,17 +1140,17 @@ export const IwsMembersPage: React.FC = () => {
       {/* 5. Member Detail Slide-Over Drawer */}
       {selectedMember && (
         <div
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex justify-end animate-in fade-in duration-150"
+          className="fixed inset-0 z-[60] bg-black/50 backdrop-blur-xs flex justify-end"
           onClick={() => setSelectedMember(null)}
         >
           <div
-            className="w-full max-w-xl bg-[#FCFAF7] border-l-2 border-[#1D1C1A] h-full overflow-y-auto p-5 sm:p-6 space-y-5 shadow-2xl"
+            className="w-full max-w-xl bg-[#FCFAF7] border-l-2 border-[#1D1C1A] h-full overflow-y-auto p-4 sm:p-6 space-y-5 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Drawer Header */}
             <div className="flex items-start justify-between gap-3 pb-4 border-b-2 border-[#1D1C1A]">
-              <div>
-                <div className="flex items-center gap-2">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                   <span className="px-2.5 py-0.5 rounded bg-[#774d35] text-[#fff5dc] border border-[#1D1C1A] text-xs font-extrabold">
                     Lidnr. #{selectedMember.lidnummer} (WS-{selectedMember.lidnummer})
                   </span>
@@ -1190,7 +1276,7 @@ export const IwsMembersPage: React.FC = () => {
                 <MapPin className="w-3.5 h-3.5" />
                 NAW & Contactgegevens
               </h3>
-              <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 <div>
                   <div className="text-[#4c5752] font-semibold">Volledige naam</div>
                   <div className="font-extrabold text-[#1D1C1A]">{selectedMember.volledigeNaam || '—'}</div>
@@ -1207,7 +1293,7 @@ export const IwsMembersPage: React.FC = () => {
                   <div className="text-[#4c5752] font-semibold">Organisatie / Bedrijf</div>
                   <div className="font-extrabold text-[#1D1C1A]">{selectedMember.bedrijfsnaam || '—'}</div>
                 </div>
-                <div className="col-span-2">
+                <div className="sm:col-span-2">
                   <div className="text-[#4c5752] font-semibold">Adres</div>
                   <div className="font-extrabold text-[#1D1C1A]">
                     {[selectedMember.straat, selectedMember.huisnummer, selectedMember.toevoeging]
@@ -1277,7 +1363,7 @@ export const IwsMembersPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 <div>
                   <div className="text-[#4c5752] font-semibold">Betaalwijze</div>
                   <div className="font-extrabold text-[#1D1C1A] capitalize">{selectedMember.betaalwijze || '—'}</div>
@@ -1286,9 +1372,9 @@ export const IwsMembersPage: React.FC = () => {
                   <div className="text-[#4c5752] font-semibold">Factuurmaand</div>
                   <div className="font-extrabold text-[#1D1C1A]">{selectedMember.factuurmaand || '—'}</div>
                 </div>
-                <div className="col-span-2">
+                <div className="sm:col-span-2">
                   <div className="text-[#4c5752] font-semibold">IBAN / Bankrekening</div>
-                  <div className="font-extrabold text-[#1D1C1A]">
+                  <div className="font-extrabold text-[#1D1C1A] break-all">
                     {selectedMember.iban || '—'}
                     {selectedMember.bic ? ` (${selectedMember.bic})` : ''}
                     {selectedMember.rekeninghouder ? ` — t.n.v. ${selectedMember.rekeninghouder}` : ''}
@@ -1303,7 +1389,7 @@ export const IwsMembersPage: React.FC = () => {
                 <Calendar className="w-3.5 h-3.5 text-[#774d35]" />
                 Lidmaatschap, IWF Historie & Bottelingen
               </h3>
-              <div className="grid grid-cols-3 gap-2 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                 <div className="bg-[#FCFAF7] border border-[#c1d4ce] rounded p-2.5">
                   <div className="text-[#4c5752] text-[11px] font-semibold">Lid sinds</div>
                   <div className="font-extrabold text-[#1D1C1A] mt-0.5">{formatDateNl(selectedMember.lidSinds)}</div>
@@ -1320,7 +1406,7 @@ export const IwsMembersPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                 <div className="bg-[#FCFAF7] border border-[#c1d4ce] rounded p-2.5">
                   <div className="text-[#4c5752] text-[11px] font-semibold">IWF 2027</div>
                   <div className="font-extrabold text-[#006448] mt-0.5">{selectedMember.iwf2027 || '—'}</div>
@@ -1378,7 +1464,7 @@ export const IwsMembersPage: React.FC = () => {
             </p>
 
             <form onSubmit={handleCreateManualMember} className="space-y-3 text-xs">
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <label className="block font-extrabold text-[#1D1C1A] mb-1">Lidnummer *</label>
                   <input
@@ -1387,10 +1473,10 @@ export const IwsMembersPage: React.FC = () => {
                     placeholder="bijv. 2850"
                     value={newMemberForm.lidnummer}
                     onChange={(e) => setNewMemberForm({ ...newMemberForm, lidnummer: e.target.value })}
-                    className="w-full px-2.5 py-2 bg-[#FAF7F2] border-2 border-[#1D1C1A] rounded font-bold"
+                    className="w-full px-2.5 py-2 bg-[#FAF7F2] border-2 border-[#1D1C1A] rounded text-base sm:text-xs font-bold"
                   />
                 </div>
-                <div className="col-span-2">
+                <div className="sm:col-span-2">
                   <label className="block font-extrabold text-[#1D1C1A] mb-1">Volledige Naam *</label>
                   <input
                     type="text"
@@ -1398,12 +1484,12 @@ export const IwsMembersPage: React.FC = () => {
                     placeholder="Voor- en achternaam"
                     value={newMemberForm.volledigeNaam}
                     onChange={(e) => setNewMemberForm({ ...newMemberForm, volledigeNaam: e.target.value })}
-                    className="w-full px-2.5 py-2 bg-[#FAF7F2] border-2 border-[#1D1C1A] rounded font-bold"
+                    className="w-full px-2.5 py-2 bg-[#FAF7F2] border-2 border-[#1D1C1A] rounded text-base sm:text-xs font-bold"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block font-extrabold text-[#1D1C1A] mb-1">E-mailadres</label>
                   <input
@@ -1411,7 +1497,7 @@ export const IwsMembersPage: React.FC = () => {
                     placeholder="naam@voorbeeld.nl"
                     value={newMemberForm.email}
                     onChange={(e) => setNewMemberForm({ ...newMemberForm, email: e.target.value })}
-                    className="w-full px-2.5 py-2 bg-[#FAF7F2] border-2 border-[#1D1C1A] rounded font-bold"
+                    className="w-full px-2.5 py-2 bg-[#FAF7F2] border-2 border-[#1D1C1A] rounded text-base sm:text-xs font-bold"
                   />
                 </div>
                 <div>
@@ -1421,12 +1507,12 @@ export const IwsMembersPage: React.FC = () => {
                     placeholder="06-..."
                     value={newMemberForm.telefoon}
                     onChange={(e) => setNewMemberForm({ ...newMemberForm, telefoon: e.target.value })}
-                    className="w-full px-2.5 py-2 bg-[#FAF7F2] border-2 border-[#1D1C1A] rounded font-bold"
+                    className="w-full px-2.5 py-2 bg-[#FAF7F2] border-2 border-[#1D1C1A] rounded text-base sm:text-xs font-bold"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block font-extrabold text-[#1D1C1A] mb-1">Pakket</label>
                   <select
@@ -1436,7 +1522,7 @@ export const IwsMembersPage: React.FC = () => {
                       const bedrag = val === 'De Luxe' ? 124.5 : val === 'All-in' ? 84.5 : 67.5;
                       setNewMemberForm({ ...newMemberForm, typeLidmaatschap: val, totaalBedrag: bedrag });
                     }}
-                    className="w-full px-2.5 py-2 bg-[#FAF7F2] border-2 border-[#1D1C1A] rounded font-bold"
+                    className="w-full px-2.5 py-2 bg-[#FAF7F2] border-2 border-[#1D1C1A] rounded text-base sm:text-xs font-bold"
                   >
                     <option value="All-in">All-in (€ 84,50)</option>
                     <option value="Basis">Basis (€ 67,50)</option>
@@ -1451,7 +1537,7 @@ export const IwsMembersPage: React.FC = () => {
                     placeholder="bijv. Den Haag"
                     value={newMemberForm.plaats}
                     onChange={(e) => setNewMemberForm({ ...newMemberForm, plaats: e.target.value })}
-                    className="w-full px-2.5 py-2 bg-[#FAF7F2] border-2 border-[#1D1C1A] rounded font-bold"
+                    className="w-full px-2.5 py-2 bg-[#FAF7F2] border-2 border-[#1D1C1A] rounded text-base sm:text-xs font-bold"
                   />
                 </div>
               </div>

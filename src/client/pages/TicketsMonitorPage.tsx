@@ -84,7 +84,10 @@ export const TicketsMonitorPage: React.FC = () => {
 
   useEffect(() => {
     fetchTickets(mollieEnv);
-    const interval = setInterval(() => fetchTickets(mollieEnv), 10000);
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
+      fetchTickets(mollieEnv);
+    }, 10000);
     return () => clearInterval(interval);
   }, [mollieEnv]);
 
@@ -257,27 +260,27 @@ export const TicketsMonitorPage: React.FC = () => {
       </div>
 
       {/* Zoek- & Filterbalk */}
-      <div className="bg-[#FCFAF7] border-2 border-[#1D1C1A] rounded p-4 shadow-[3px_3px_0px_rgba(29,28,26,0.9)] flex flex-col md:flex-row items-center justify-between gap-3">
+      <div className="bg-[#FCFAF7] border-2 border-[#1D1C1A] rounded p-3.5 sm:p-4 shadow-[3px_3px_0px_rgba(29,28,26,0.9)] flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
         <div className="relative w-full md:w-80">
-          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#7A7268]" />
+          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#4c5752]" />
           <input
             type="text"
             placeholder="Zoek op #WF-code, koper, sessie..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full bg-[#FAF7F2] border border-[#DED6C9] rounded pl-9 pr-3 py-1.5 text-xs font-semibold text-[#1D1C1A] focus:outline-none focus:border-[#1D1C1A]"
+            className="w-full bg-[#FAF7F2] border border-[#c1d4ce] rounded pl-9 pr-3 py-2 text-base sm:text-xs font-semibold text-[#1D1C1A] focus:outline-none focus:border-[#1D1C1A]"
           />
         </div>
 
-        <div className="flex items-center gap-2 w-full md:w-auto overflow-x-auto">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 w-full md:w-auto">
           {['all', 'valid', 'checked_in', 'swapped', 'cancelled'].map((status) => (
             <button
               key={status}
               onClick={() => setStatusFilter(status)}
-              className={`px-3 py-1 rounded text-xs font-bold transition border ${
+              className={`px-3 py-1.5 rounded text-xs font-bold transition border cursor-pointer ${
                 statusFilter === status
                   ? 'bg-[#1D1C1A] text-white border-[#1D1C1A]'
-                  : 'bg-[#FAF7F2] text-[#4C5752] border-[#DED6C9] hover:border-[#1D1C1A]'
+                  : 'bg-[#FAF7F2] text-[#4C5752] border-[#c1d4ce] hover:border-[#1D1C1A]'
               }`}
             >
               {status === 'all'
@@ -294,8 +297,133 @@ export const TicketsMonitorPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Tickets Tabel */}
-      <div className="bg-[#FCFAF7] border-2 border-[#1D1C1A] rounded-lg shadow-[4px_4px_0px_rgba(29,28,26,0.9)] overflow-hidden">
+      {/* Mobiele Ticketkaarten (< md) */}
+      <div className="block md:hidden space-y-3">
+        {filteredTickets.length === 0 ? (
+          <div className="bg-[#FCFAF7] border-2 border-[#1D1C1A] rounded-lg p-8 text-center shadow-[3px_3px_0px_rgba(29,28,26,0.9)] space-y-2">
+            <QrCode className="w-8 h-8 text-[#caac8e] mx-auto opacity-60" />
+            <div className="font-extrabold text-[#1D1C1A] text-sm">
+              {effectiveCity && effectiveCity !== 'all'
+                ? `Geen tickets voor ${effectiveCity.charAt(0).toUpperCase() + effectiveCity.slice(1)}`
+                : 'Nog geen tickets gegenereerd'}
+            </div>
+            <p className="text-xs text-[#4c5752]">
+              {effectiveCity && effectiveCity.toLowerCase().includes('amsterdam')
+                ? 'Dit festival is momenteel in voorbereiding. Zodra de kaartverkoop start, verschijnen de officiële e-tickets en QR-codes hier direct.'
+                : 'Officiële HMAC QR-codes en downloads verschijnen hier automatisch zodra betalingen via Mollie binnenkomen.'}
+            </p>
+          </div>
+        ) : (
+          filteredTickets.map((ticket) => {
+            const cleanCode = ticket.ticketCode.replace('#', '');
+            const pdfDownloadUrl = `/api/tickets/${encodeURIComponent(cleanCode)}/pdf?city=${ticket.cityName || 'denhaag'}&name=${encodeURIComponent(ticket.attendeeName)}&title=${encodeURIComponent(ticket.sessionTitle)}`;
+
+            return (
+              <div
+                key={ticket.ticketCode}
+                className="bg-[#FCFAF7] border-2 border-[#1D1C1A] rounded-lg p-3.5 shadow-[3px_3px_0px_rgba(29,28,26,0.9)] space-y-2.5"
+              >
+                <div className="flex items-start justify-between gap-2 flex-wrap">
+                  <div className="min-w-0">
+                    <div className="font-sans tabular-nums font-extrabold text-xs text-[#006448] break-all">
+                      {ticket.ticketCode}
+                    </div>
+                    {ticket.swappedToTicketId && (
+                      <div className="text-[10px] text-[#8C0223] font-extrabold mt-0.5">
+                        ↳ Omgeruild
+                      </div>
+                    )}
+                  </div>
+                  <div className="shrink-0">
+                    {ticket.status === 'valid' && (
+                      <span className="inline-flex items-center bg-[#d8e7e2] text-[#006448] px-2 py-0.5 rounded text-[10px] font-extrabold uppercase border border-[#8ba198]">
+                        Geldig
+                      </span>
+                    )}
+                    {ticket.status === 'checked_in' && (
+                      <span className="inline-flex items-center bg-[#EBF3FB] text-[#1E3A8A] px-2 py-0.5 rounded text-[10px] font-extrabold uppercase border border-[#BFDBFE]">
+                        Ingecheckt
+                      </span>
+                    )}
+                    {ticket.status === 'swapped' && (
+                      <span className="inline-flex items-center bg-[#FEF3C7] text-[#92400E] px-2 py-0.5 rounded text-[10px] font-extrabold uppercase border border-[#FDE68A]">
+                        Omgeruild
+                      </span>
+                    )}
+                    {ticket.status === 'cancelled' && (
+                      <span className="inline-flex items-center bg-[#FEE2E2] text-[#991B1B] px-2 py-0.5 rounded text-[10px] font-extrabold uppercase border border-[#FECACA]">
+                        Vervallen
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="font-extrabold text-sm text-[#1D1C1A] break-words">{ticket.attendeeName}</div>
+                  {ticket.customerEmail && (
+                    <div className="text-xs text-[#4c5752] break-all">{ticket.customerEmail}</div>
+                  )}
+                  <div className="text-xs font-bold text-[#1D1C1A] mt-1">{ticket.sessionTitle}</div>
+                  <div className="text-[11px] text-[#4c5752]">
+                    {ticket.dateStr || 'Festivaldag'} &bull; {ticket.cityName.toUpperCase()}
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-[#c1d4ce] flex flex-wrap items-center gap-2">
+                  <a
+                    href={pdfDownloadUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="bg-[#FAF7F2] hover:bg-[#d8e7e2] text-[#1D1C1A] px-3 py-1.5 rounded border-2 border-[#1D1C1A] text-xs font-bold inline-flex items-center gap-1.5 shadow-[2px_2px_0px_rgba(29,28,26,0.8)]"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    PDF
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setInspectQrTicket(ticket)}
+                    className="bg-[#FAF7F2] hover:bg-[#d8e7e2] text-[#1D1C1A] px-3 py-1.5 rounded border-2 border-[#1D1C1A] text-xs font-bold inline-flex items-center gap-1.5 shadow-[2px_2px_0px_rgba(29,28,26,0.8)] cursor-pointer"
+                  >
+                    <QrCode className="w-3.5 h-3.5" />
+                    QR
+                  </button>
+                  {ticket.status === 'valid' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSwapModalTicket(ticket);
+                        setNewSessionTitle(
+                          ticket.sessionTitle.includes('Vrijdag')
+                            ? 'ZATERDAGMIDDAG SESSIE'
+                            : 'VIP SESSIE — VRIJDAG'
+                        );
+                      }}
+                      className="bg-[#caac8e] hover:bg-[#b99979] text-[#1D1C1A] px-3 py-1.5 rounded border-2 border-[#1D1C1A] text-xs font-bold inline-flex items-center gap-1.5 shadow-[2px_2px_0px_rgba(29,28,26,0.8)] cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Inruilen
+                    </button>
+                  )}
+                  {ticket.status === 'valid' && (
+                    <button
+                      type="button"
+                      onClick={() => handleCancelTicket(ticket.ticketCode)}
+                      className="ml-auto text-red-800 hover:bg-red-50 px-2.5 py-1.5 rounded border border-red-300 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                      title="Annuleren"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      Annuleer
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Desktop Tickets Tabel (>= md) */}
+      <div className="hidden md:block bg-[#FCFAF7] border-2 border-[#1D1C1A] rounded-lg shadow-[4px_4px_0px_rgba(29,28,26,0.9)] overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead>
@@ -448,8 +576,8 @@ export const TicketsMonitorPage: React.FC = () => {
 
       {/* MODAL 1: TICKET INRUILEN / SWAP ENGINE */}
       {swapModalTicket && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 backdrop-blur-xs">
-          <div className="bg-[#FCFAF7] border-2 border-[#1D1C1A] rounded-lg max-w-lg w-full p-6 shadow-[8px_8px_0px_rgba(29,28,26,1)] animate-in fade-in zoom-in-95">
+        <div className="fixed inset-0 z-[60] bg-black/60 flex items-center justify-center p-4 overflow-y-auto backdrop-blur-xs">
+          <div className="bg-[#FCFAF7] border-2 border-[#1D1C1A] rounded-lg max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 shadow-[8px_8px_0px_rgba(29,28,26,1)] animate-in fade-in zoom-in-95">
             <div className="flex items-center justify-between border-b border-[#EAE5DC] pb-3 mb-4">
               <div className="flex items-center gap-2">
                 <RefreshCw className="w-5 h-5 text-[#006448]" />
@@ -552,8 +680,8 @@ export const TicketsMonitorPage: React.FC = () => {
 
       {/* MODAL 2: QR INSPECTIE MODAL */}
       {inspectQrTicket && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 backdrop-blur-xs">
-          <div className="bg-[#FCFAF7] border-2 border-[#1D1C1A] rounded-lg max-w-sm w-full p-6 shadow-[8px_8px_0px_rgba(29,28,26,1)] text-center">
+        <div className="fixed inset-0 z-[60] bg-black/60 flex items-center justify-center p-4 overflow-y-auto backdrop-blur-xs">
+          <div className="bg-[#FCFAF7] border-2 border-[#1D1C1A] rounded-lg max-w-sm w-full max-h-[90vh] overflow-y-auto p-6 shadow-[8px_8px_0px_rgba(29,28,26,1)] text-center">
             <div className="flex justify-end">
               <button onClick={() => setInspectQrTicket(null)} className="text-[#7A7268] hover:text-[#1D1C1A]">
                 <X className="w-5 h-5" />

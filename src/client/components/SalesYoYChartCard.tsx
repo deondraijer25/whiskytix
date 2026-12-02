@@ -453,8 +453,8 @@ export const SalesYoYChartCard: React.FC<SalesYoYChartCardProps> = ({
       {/* 3. Clean Interactive Chart */}
       <div className="bg-[#FAF7F2] border border-[#c1d4ce] rounded p-3 sm:p-4">
         {/* Minimal Legend + Hover Readout */}
-        <div className="flex items-center justify-between gap-2 mb-2 min-h-[24px] text-xs">
-          <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2 min-h-[24px] text-xs">
+          <div className="flex flex-wrap items-center gap-3 sm:gap-4">
             <span className="inline-flex items-center gap-1.5 font-extrabold text-[#1D1C1A]">
               <span
                 className="w-2.5 h-2.5 rounded-full"
@@ -469,7 +469,7 @@ export const SalesYoYChartCard: React.FC<SalesYoYChartCardProps> = ({
           </div>
 
           {hoveredPoint && (
-            <div className="bg-[#FCFAF7] border border-[#1D1C1A] rounded px-2.5 py-0.5 text-xs font-extrabold flex items-center gap-3">
+            <div className="bg-[#FCFAF7] border border-[#1D1C1A] rounded px-2.5 py-0.5 text-xs font-extrabold flex flex-wrap items-center gap-x-3 gap-y-0.5">
               <span className="text-[#1D1C1A]">{hoveredPoint.label}</span>
               <span style={{ color: accent.primaryHex }}>
                 Dit jaar: {formatMetric(metricMode === 'orders' ? hoveredPoint.curOrders : hoveredPoint.curRevenueEur)}
@@ -486,12 +486,13 @@ export const SalesYoYChartCard: React.FC<SalesYoYChartCardProps> = ({
             Grafiek laden...
           </div>
         ) : (
-          <div className="w-full">
-            <svg
-              viewBox={`0 0 ${svgWidth} ${svgHeight}`}
-              className="w-full h-auto max-h-[230px] select-none overflow-visible"
-              onMouseLeave={() => setHoverIndex(null)}
-            >
+          <div className="w-full overflow-x-auto pb-1">
+            <div className="min-w-[600px] sm:min-w-0">
+              <svg
+                viewBox={`0 0 ${svgWidth} ${svgHeight}`}
+                className="w-full h-auto max-h-[230px] select-none overflow-visible"
+                onMouseLeave={() => setHoverIndex(null)}
+              >
               {/* Grid Lines & Y-Axis Numbers */}
               {[0, 0.5, 1].map((ratio, idx) => {
                 const val = Math.round(maxVal * ratio);
@@ -666,10 +667,12 @@ export const SalesYoYChartCard: React.FC<SalesYoYChartCardProps> = ({
                     fill="transparent"
                     className="cursor-crosshair"
                     onMouseEnter={() => setHoverIndex(idx)}
+                    onClick={() => setHoverIndex((prev) => (prev === idx ? null : idx))}
                   />
                 );
               })}
-            </svg>
+              </svg>
+            </div>
           </div>
         )}
       </div>

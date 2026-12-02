@@ -297,7 +297,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 €
               </div>
             </div>
-            <div className="text-lg sm:text-2xl lg:text-3xl font-extrabold text-[#006448] tracking-tight truncate">
+            <div className="text-base sm:text-2xl lg:text-3xl font-extrabold text-[#006448] tracking-tight leading-tight break-words">
               € {(totalRevenueCents / 100).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </div>
             <div className="mt-1 sm:mt-2 text-xs font-medium text-[#4c5752] truncate">
