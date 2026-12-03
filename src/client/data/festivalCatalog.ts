@@ -323,7 +323,7 @@ export const FESTIVAL_CATALOG: FestivalCatalogItem[] = [
   },
 
   // =========================================================================
-  // --- AMSTERDAM (De Hallen / Zuiderkerk • 16 jan 2027) ---
+  // --- AMSTERDAM (De Hallen Studio 2 • 16 jan 2027) ---
   // =========================================================================
   {
     id: 'ams-entree-zaterdagmiddag',
@@ -334,7 +334,7 @@ export const FESTIVAL_CATALOG: FestivalCatalogItem[] = [
     timeStr: '13:00 - 17:00 uur',
     originalPriceEur: 39.95,
     location: 'De Hallen Amsterdam',
-    capacity: 575,
+    capacity: 560,
     sold: 0,
     isSoldOut: false,
     description: 'Opening van het Amsterdamse Whisky Festival in De Hallen.'
@@ -348,7 +348,7 @@ export const FESTIVAL_CATALOG: FestivalCatalogItem[] = [
     timeStr: '19:00 - 23:00 uur',
     originalPriceEur: 39.95,
     location: 'De Hallen Amsterdam',
-    capacity: 575,
+    capacity: 560,
     sold: 0,
     isSoldOut: false,
     description: 'Zaterdagavondproeverij in De Hallen met sfeervolle muziek.'

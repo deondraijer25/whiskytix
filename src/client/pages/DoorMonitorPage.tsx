@@ -66,7 +66,7 @@ export const DoorMonitorPage: React.FC = () => {
 
   // Maximum venue capacity per city
   const maxCapacity =
-    activeFestival.id === 'amsterdam' ? 950 : activeFestival.id === 'gent' ? 800 : 1250;
+    activeFestival.id === 'amsterdam' ? 560 : activeFestival.id === 'gent' ? 800 : 1250;
 
   const fetchDoorData = async (targetEnv?: 'test' | 'live') => {
     try {
