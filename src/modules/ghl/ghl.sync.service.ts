@@ -173,7 +173,7 @@ export class GhlSyncService {
         if (order.festivalId === 'gent') {
           portalBase = process.env.PORTAL_BASE_URL_GENT || 'https://whisky-fest-gent.vercel.app';
         } else if (order.festivalId === 'amsterdam') {
-          portalBase = process.env.PORTAL_BASE_URL_AMSTERDAM || 'https://whisky-fest-amsterdam.vercel.app';
+          portalBase = process.env.PORTAL_BASE_URL_AMSTERDAM || 'https://www.whiskyfest.nl';
         } else {
           portalBase = process.env.PORTAL_BASE_URL_DENHAAG || 'https://www.whiskyfestival.nl';
         }
