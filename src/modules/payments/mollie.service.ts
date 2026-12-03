@@ -57,8 +57,8 @@ export class MollieService {
 
     if (process.env.FORCE_MOLLIE_TEST === 'true') return 'test';
 
-    // Den Haag (Highland Consultancy B.V. #12343118) & Gent (Whisky Festival VOF #6556141) run in LIVE mode
-    if (city === 'denhaag' || city === 'gent') {
+    // Den Haag & Amsterdam (Highland Consultancy B.V. #12343118) & Gent (Whisky Festival VOF #6556141) run in LIVE mode
+    if (city === 'denhaag' || city === 'gent' || city === 'amsterdam') {
       return 'live';
     }
 
@@ -108,11 +108,11 @@ export class MollieService {
         }
         return 'live_udW4qwm4NbAPvF7shg5rB8CwuqRcSA'; // Highland Consultancy B.V. (#12343118 - profiel pfl_HFD8YffpCH) Live API key
       } else if (city === 'amsterdam') {
-        const amKey = process.env.MOLLIE_API_KEY_LIVE_AMSTERDAM;
+        const amKey = process.env.MOLLIE_API_KEY_LIVE_AMSTERDAM || process.env.MOLLIE_API_KEY_LIVE_DENHAAG;
         if (amKey && amKey.startsWith('live_') && amKey !== 'live_placeholder') {
           return amKey;
         }
-        return null; // Amsterdam live key not yet configured / launched
+        return 'live_udW4qwm4NbAPvF7shg5rB8CwuqRcSA'; // Highland Consultancy B.V. (#12343118 - whiskyfest.nl) Live API key
       }
 
       // 2. Global live key fallback
