@@ -336,7 +336,7 @@ export function parseTicketDateTime(
     year = year || '2027';
     if (!dayName) dayName = 'ZATERDAG';
     if (!day) day = '16';
-    if (!timeStr) timeStr = titleLower.includes('avond') ? '18:30 - 22:30 UUR' : '13:00 - 17:00 UUR';
+    if (!timeStr) timeStr = titleLower.includes('avond') ? '19:00 - 23:00 UUR' : '13:00 - 17:00 UUR';
   }
 
   // Fallback defaults

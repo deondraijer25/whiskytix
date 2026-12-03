@@ -427,7 +427,7 @@ export class OrdersRepository {
         else if (titleLower.includes('avond')) timeStr = '19:00 - 23:00 UUR';
         else timeStr = '13:00 - 17:00 UUR';
       } else if (cityName === 'Amsterdam') {
-        timeStr = titleLower.includes('avond') ? '18:30 - 22:30 UUR' : '13:00 - 17:00 UUR';
+        timeStr = titleLower.includes('avond') ? '19:00 - 23:00 UUR' : '13:00 - 17:00 UUR';
       } else {
         // Den Haag
         if (titleLower.includes('botteling')) timeStr = titleLower.includes('verzend') ? 'Verzending per post' : 'Afhalen tijdens festival';
