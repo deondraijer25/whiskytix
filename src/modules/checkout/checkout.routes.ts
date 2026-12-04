@@ -357,6 +357,30 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
 
       // Record coupon / IWS member claim ONLY after stock check succeeds so a 409 SOLD_OUT never burns a member's code
       if (validatedIwsCheck && validatedIwsCheck.isIwsMember && validatedIwsCheck.lidnummer) {
+        // If this member had an abandoned unpaid (pending) checkout, cancel that previous attempt & its Mollie link
+        try {
+          const prevClaim = await ConscriboService.getClaim(validatedIwsCheck.lidnummer);
+          if (prevClaim && prevClaim.orderNumber && prevClaim.orderNumber !== 'HANDMATIG' && prevClaim.orderNumber !== orderNumber) {
+            const prevOrder = await OrdersRepository.findOrder(prevClaim.orderNumber);
+            if (prevOrder && prevOrder.status !== 'paid') {
+              await OrdersRepository.cancelOrder(
+                prevOrder.orderNumber,
+                `Vervangen door nieuwe bestelling ${orderNumber} met hetzelfde IWS-lidnummer`
+              ).catch(() => {});
+              if (prevOrder.molliePaymentId && !prevOrder.molliePaymentId.startsWith('tr_test_')) {
+                const mollieKey = MollieService.getApiKey(prevOrder.festivalId || festivalId);
+                if (mollieKey) {
+                  fetch(`https://api.mollie.com/v2/payments/${encodeURIComponent(prevOrder.molliePaymentId)}`, {
+                    method: 'DELETE',
+                    headers: { Authorization: `Bearer ${mollieKey}` },
+                  }).catch(() => {});
+                }
+              }
+            }
+            await ConscriboService.releaseClaim(validatedIwsCheck.lidnummer);
+          }
+        } catch {}
+
         await ConscriboService.recordClaim({
           lidnummer: validatedIwsCheck.lidnummer,
           festivalId,
