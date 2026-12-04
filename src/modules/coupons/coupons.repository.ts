@@ -533,6 +533,7 @@ export class CouponsRepository {
       const existingClaim = member.claim || (await ConscriboService.getClaim(member.lidnummer));
       if (existingClaim) {
         let claimIsPaidOrActive = true;
+        let shouldReleaseClaimNow = false;
         if (existingClaim.orderNumber && existingClaim.orderNumber !== 'HANDMATIG') {
           try {
             const claimedOrder = await OrdersRepository.findOrder(existingClaim.orderNumber);
@@ -544,19 +545,20 @@ export class CouponsRepository {
                 claimedOrder.status === 'refunded'
               ) {
                 claimIsPaidOrActive = false;
+                shouldReleaseClaimNow = true;
               } else if (claimedOrder.status !== 'paid') {
-                // If the previous order is still unpaid/pending and > 90 seconds old, the user abandoned or restarted checkout
-                const claimedTime = new Date(existingClaim.claimedAt || claimedOrder.createdAt).getTime();
-                if (!isNaN(claimedTime) && Date.now() - claimedTime > 90 * 1000) {
-                  claimIsPaidOrActive = false;
-                }
+                // Allow member to return from Mollie and adjust their cart immediately without hitting a 90s lockout.
+                // Keep the claim attached to the pending order until a new checkout cancels & replaces it.
+                claimIsPaidOrActive = false;
               }
             }
           } catch {}
         }
 
         if (!claimIsPaidOrActive) {
-          await ConscriboService.releaseClaim(member.lidnummer);
+          if (shouldReleaseClaimNow) {
+            await ConscriboService.releaseClaim(member.lidnummer);
+          }
         } else {
           return {
             valid: false,
