@@ -610,6 +610,7 @@ export class ConscriboService {
     discountCents?: number;
     customerEmail?: string;
     customerName?: string;
+    syncToConscribo?: boolean;
   }): Promise<IwsFestivalClaim> {
     const lidnummer = normalizeIwsLidnummer(input.lidnummer) || input.lidnummer.trim();
     const festInfo = getIwsDiscountForFestival(input.festivalId);
@@ -667,14 +668,123 @@ export class ConscriboService {
     memoryClaims.set(lidnummer, claim);
     saveClaimsStore();
 
-    // Write back order number & note directly to the member's Conscribo relation record
-    try {
-      await this.pushClaimToConscribo(claim);
-    } catch (err) {
-      console.warn(`[ConscriboService] Could not push claim for #${lidnummer} to Conscribo:`, err);
+    // Write back order number directly to the member's Conscribo relation record ONLY when confirmed
+    // (manual claims default to true; pending checkout orders pass syncToConscribo: false and sync on markOrderPaid)
+    if (input.syncToConscribo !== false) {
+      try {
+        await this.pushClaimToConscribo(claim);
+      } catch (err) {
+        console.warn(`[ConscriboService] Could not push claim for #${lidnummer} to Conscribo:`, err);
+      }
     }
 
     return claim;
+  }
+
+  /**
+   * Clears the `iwf_2027` field in Conscribo when a previously synced order is cancelled/expired/released.
+   */
+  public static async clearClaimInConscribo(
+    rawLidnummer: string,
+    retryAuth = true
+  ): Promise<{ cleared: boolean; lidnummer: string; error?: string }> {
+    const lidnummer = normalizeIwsLidnummer(rawLidnummer) || String(rawLidnummer).trim();
+    if (!lidnummer) {
+      return { cleared: false, lidnummer: '', error: 'Ongeldig lidnummer' };
+    }
+
+    try {
+      const { baseUrl, apiVersion } = this.getConfig();
+      const sessionId = await this.getSessionId();
+
+      const patchRes = await fetch(`${baseUrl}/relations/${encodeURIComponent(lidnummer)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Conscribo-API-Version': apiVersion,
+          'X-Conscribo-SessionId': sessionId,
+        },
+        body: JSON.stringify({
+          fields: {
+            code: lidnummer,
+            iwf_2027: '',
+          },
+        }),
+      });
+
+      const patchData = (await patchRes.json()) as any;
+      const errCode = patchData?.responseMessages?.error?.[0]?.code;
+      if ((patchRes.status === 400 || patchRes.status === 401) && errCode === 'API/NOT_AUTHENTICATED' && retryAuth) {
+        await this.getSessionId(true);
+        return this.clearClaimInConscribo(lidnummer, false);
+      }
+
+      if (!patchRes.ok || patchData?.status === 400) {
+        const msg =
+          patchData?.responseMessages?.error?.[0]?.message ||
+          `Conscribo PATCH clear mislukt (HTTP ${patchRes.status})`;
+        return { cleared: false, lidnummer, error: msg };
+      }
+
+      if (this.cachedMembers) {
+        const cached = this.cachedMembers.find(
+          (m) => (normalizeIwsLidnummer(m.lidnummer) || m.lidnummer) === lidnummer
+        );
+        if (cached) {
+          cached.iwf2027 = '';
+        }
+      }
+
+      return { cleared: true, lidnummer };
+    } catch (err: any) {
+      return {
+        cleared: false,
+        lidnummer,
+        error: err?.message || 'Onbekende fout bij Conscribo clear',
+      };
+    }
+  }
+
+  /**
+   * Called once an order is actually PAID to push its IWS claim to Conscribo's `iwf_2027` field.
+   */
+  public static async syncPaidClaimByOrderNumber(orderNumber: string): Promise<void> {
+    const cleanOrder = (orderNumber || '').trim();
+    if (!cleanOrder) return;
+
+    let claim: IwsFestivalClaim | null = this.getClaimByOrderNumberSync(cleanOrder);
+    if (!claim) {
+      try {
+        const ready = await ensureClaimsDbReady();
+        if (ready) {
+          const rows = await queryClient`
+            SELECT * FROM iws_festival_claims
+            WHERE order_number = ${cleanOrder} OR order_number = ${cleanOrder.replace(/^#+/, '')}
+            LIMIT 1
+          `;
+          if (rows.length > 0) {
+            const r = rows[0];
+            const festId = normalizeFestivalId(r.festival_id);
+            claim = {
+              lidnummer: normalizeIwsLidnummer(String(r.lidnummer)) || String(r.lidnummer).trim(),
+              festivalId: festId,
+              festivalName: r.festival_name || getFestivalDisplayName(festId),
+              orderNumber: String(r.order_number || cleanOrder),
+              discountCents: Number(r.discount_cents) || 0,
+              customerEmail: r.customer_email ? String(r.customer_email) : undefined,
+              customerName: r.customer_name ? String(r.customer_name) : undefined,
+              claimedAt: r.claimed_at ? new Date(r.claimed_at).toISOString() : new Date().toISOString(),
+            };
+          }
+        }
+      } catch {}
+    }
+
+    if (claim) {
+      await this.pushClaimToConscribo(claim).catch((err) => {
+        console.warn(`[ConscriboService] Failed to sync paid claim ${claim!.lidnummer} to Conscribo:`, err);
+      });
+    }
   }
 
   /**
@@ -817,6 +927,8 @@ export class ConscriboService {
     if (deleted) {
       saveClaimsStore();
     }
+    // Always ensure stale iwf_2027 in Conscribo is cleared on claim release
+    await this.clearClaimInConscribo(lidnummer).catch(() => {});
     return deleted;
   }
 
@@ -824,8 +936,11 @@ export class ConscriboService {
     const cleanOrder = (orderNumber || '').trim();
     if (!cleanOrder) return false;
 
+    const releasedLidnummers = new Set<string>();
     const existingInMem = this.getClaimByOrderNumberSync(cleanOrder);
-    if (!existingInMem) return false;
+    if (existingInMem?.lidnummer) {
+      releasedLidnummers.add(existingInMem.lidnummer);
+    }
 
     let released = false;
     try {
@@ -837,7 +952,9 @@ export class ConscriboService {
           RETURNING lidnummer
         `;
         for (const r of rows) {
-          memoryClaims.delete(String(r.lidnummer));
+          const lid = String(r.lidnummer);
+          memoryClaims.delete(lid);
+          releasedLidnummers.add(lid);
           released = true;
         }
       }
@@ -851,12 +968,16 @@ export class ConscriboService {
         claim.orderNumber.replace(/^#+/, '') === cleanOrder.replace(/^#+/, '')
       ) {
         memoryClaims.delete(lidnr);
+        releasedLidnummers.add(lidnr);
         released = true;
       }
     }
 
     if (released) {
       saveClaimsStore();
+    }
+    for (const lid of releasedLidnummers) {
+      await this.clearClaimInConscribo(lid).catch(() => {});
     }
     return released;
   }

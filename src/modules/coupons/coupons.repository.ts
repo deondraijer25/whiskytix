@@ -522,12 +522,37 @@ export class CouponsRepository {
       }
 
       if (member.iwf2027 && !member.claim) {
-        return {
-          valid: false,
-          isIwsMember: true,
-          lidnummer: member.lidnummer,
-          message: `✗ Uw jaarlijkse IWS-ledenkorting (#${member.lidnummer}) is voor 2027 al gebruikt (${member.iwf2027}).`,
-        };
+        // Self-heal stale Conscribo iwf_2027 entries that point to a cancelled/expired/unpaid Whiskytix order
+        let iwf2027IsActive = true;
+        const orderMatch = member.iwf2027.match(/#?WF-\d{4}-[A-Z0-9]+/i);
+        if (orderMatch) {
+          try {
+            const refOrderNum = orderMatch[0].startsWith('#') ? orderMatch[0] : `#${orderMatch[0]}`;
+            const refOrder = await OrdersRepository.findOrder(refOrderNum);
+            if (refOrder) {
+              if (
+                refOrder.status === 'cancelled' ||
+                refOrder.status === 'expired' ||
+                refOrder.status === 'failed' ||
+                refOrder.status === 'refunded'
+              ) {
+                iwf2027IsActive = false;
+                await ConscriboService.clearClaimInConscribo(member.lidnummer).catch(() => {});
+              } else if (refOrder.status !== 'paid') {
+                iwf2027IsActive = false;
+              }
+            }
+          } catch {}
+        }
+
+        if (iwf2027IsActive) {
+          return {
+            valid: false,
+            isIwsMember: true,
+            lidnummer: member.lidnummer,
+            message: `✗ Uw jaarlijkse IWS-ledenkorting (#${member.lidnummer}) is voor 2027 al gebruikt (${member.iwf2027}).`,
+          };
+        }
       }
 
       const existingClaim = member.claim || (await ConscriboService.getClaim(member.lidnummer));
