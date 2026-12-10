@@ -388,6 +388,7 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
           discountCents: iwsDiscountCents,
           customerEmail,
           customerName: finalCustomerName,
+          syncToConscribo: false, // Sync to Conscribo iwf_2027 ONLY once payment is confirmed in markOrderPaid
         });
       }
       if (validatedPromoCheck && cleanPromo && promoDiscountCents > 0) {

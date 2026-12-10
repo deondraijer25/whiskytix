@@ -7,6 +7,7 @@ import { and, eq, ilike, inArray, ne } from 'drizzle-orm';
 import { buildQrPayload, generateTicketSignature } from '../tickets/qr.service.js';
 import { GhlSyncService } from '../ghl/ghl.sync.service.js';
 import { MollieService } from '../payments/mollie.service.js';
+import { ConscriboService } from '../conscribo/conscribo.service.js';
 
 export interface StoredOrderItem {
   id: string;
@@ -1247,6 +1248,11 @@ export class OrdersRepository {
         order.ghlContactId = order.ghlContactId || 'historical-synced';
         memoryOrders.set(order.orderNumber, order);
         memoryOrders.set(order.id, order);
+      }
+
+      // Sync confirmed paid IWS claim to Conscribo iwf_2027 ONLY after payment succeeds
+      if (!isHistoricalOrder) {
+        await ConscriboService.syncPaidClaimByOrderNumber(order.orderNumber).catch(() => {});
       }
 
       // Serverless-Safe AWAIT op de gedoseerde CRM-sync zodat Vercel het proces nooit halverwege bevriest!
