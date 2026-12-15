@@ -30,6 +30,7 @@ export const CouponsPage: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // New coupon form state
   const [newCode, setNewCode] = useState('');
@@ -45,7 +46,7 @@ export const CouponsPage: React.FC = () => {
 
   const loadCoupons = async () => {
     try {
-      const res = await fetch('/api/coupons');
+      const res = await fetch('/api/coupons', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         if (data && Array.isArray(data.coupons)) {
@@ -69,6 +70,7 @@ export const CouponsPage: React.FC = () => {
     if (!cleanCode || isSaving) return;
 
     setIsSaving(true);
+    setErrorMessage(null);
     const payload = {
       code: cleanCode,
       city: newCity,
@@ -84,47 +86,28 @@ export const CouponsPage: React.FC = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.coupon) {
-          setCoupons((prev) => [
-            data.coupon,
-            ...prev.filter((c) => c.code.toUpperCase() !== data.coupon.code.toUpperCase()),
-          ]);
-          setIsModalOpen(false);
-          setNewCode('');
-          setIsSaving(false);
-          return;
-        }
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.coupon) {
+        setCoupons((prev) => [
+          data.coupon,
+          ...prev.filter((c) => c.code.toUpperCase() !== data.coupon.code.toUpperCase()),
+        ]);
+        setIsModalOpen(false);
+        setNewCode('');
+        setIsSaving(false);
+        return;
       }
+      setErrorMessage(data?.error || 'Kon de kortingscode niet opslaan in de database. Probeer het opnieuw.');
     } catch {
-      // Fallback below
+      setErrorMessage('Verbinding met de server mislukt bij het opslaan van de kortingscode.');
+    } finally {
+      setIsSaving(false);
     }
-
-    const fallbackCoupon: Coupon = {
-      id: `coup-${Date.now()}`,
-      code: payload.code,
-      city: payload.city,
-      type: payload.type,
-      value: payload.value,
-      usedCount: 0,
-      maxUses: payload.maxUses,
-      totalDiscountGrantedCents: 0,
-      validUntil: payload.validUntil,
-      isActive: true,
-    };
-
-    setCoupons((prev) => [
-      fallbackCoupon,
-      ...prev.filter((c) => c.code.toUpperCase() !== fallbackCoupon.code.toUpperCase()),
-    ]);
-    setIsModalOpen(false);
-    setNewCode('');
-    setIsSaving(false);
   };
 
   const handleToggleActive = async (coupon: Coupon) => {
     const nextState = !coupon.isActive;
+    setErrorMessage(null);
     setCoupons((prev) =>
       prev.map((c) => (c.id === coupon.id || c.code === coupon.code ? { ...c, isActive: nextState } : c))
     );
@@ -134,27 +117,36 @@ export const CouponsPage: React.FC = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ isActive: nextState }),
       });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.coupon) {
-          setCoupons((prev) =>
-            prev.map((c) => (c.code === data.coupon.code ? data.coupon : c))
-          );
-        }
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.coupon) {
+        setCoupons((prev) =>
+          prev.map((c) => (c.code === data.coupon.code ? data.coupon : c))
+        );
+        return;
       }
+      setErrorMessage(data?.error || 'Kon de status van deze kortingscode niet wijzigen.');
+      await loadCoupons();
     } catch {
-      // Optimistic state kept
+      setErrorMessage('Kon de status van deze kortingscode niet opslaan.');
+      await loadCoupons();
     }
   };
 
   const handleDeleteCoupon = async (coupon: Coupon) => {
+    setErrorMessage(null);
     setCoupons((prev) => prev.filter((c) => c.code !== coupon.code && c.id !== coupon.id));
     try {
-      await fetch(`/api/coupons/${encodeURIComponent(coupon.code)}`, {
+      const res = await fetch(`/api/coupons/${encodeURIComponent(coupon.code)}`, {
         method: 'DELETE',
       });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        setErrorMessage(data?.error || 'Kon de kortingscode niet verwijderen.');
+        await loadCoupons();
+      }
     } catch {
-      // Ignore error
+      setErrorMessage('Verbinding mislukt bij het verwijderen van de kortingscode.');
+      await loadCoupons();
     }
   };
 
@@ -184,6 +176,7 @@ export const CouponsPage: React.FC = () => {
           type="button"
           onClick={() => {
             setNewCity(cityIdToLabel(cityId));
+            setErrorMessage(null);
             setIsModalOpen(true);
           }}
           className="btn-letterpress w-full sm:w-auto px-4 py-2.5 rounded-lg text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer"
@@ -192,6 +185,19 @@ export const CouponsPage: React.FC = () => {
           <span>Nieuwe kortingscode aanmaken</span>
         </button>
       </div>
+
+      {errorMessage && !isModalOpen && (
+        <div className="bg-red-50 border-2 border-red-700 text-red-900 rounded-lg px-4 py-3 text-xs font-bold flex items-center justify-between gap-3">
+          <span>{errorMessage}</span>
+          <button
+            type="button"
+            onClick={() => setErrorMessage(null)}
+            className="p-1 rounded hover:bg-red-100 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Empty State */}
       {!isLoading && filteredCoupons.length === 0 ? (
@@ -385,6 +391,11 @@ export const CouponsPage: React.FC = () => {
             </div>
 
             <form onSubmit={handleCreateCoupon} className="p-5 space-y-4 overflow-y-auto">
+              {errorMessage && (
+                <div className="bg-red-50 border border-red-400 text-red-900 rounded-lg px-3 py-2 text-xs font-bold">
+                  {errorMessage}
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-extrabold text-[#1D1C1A] mb-1">
                   Kortingscode

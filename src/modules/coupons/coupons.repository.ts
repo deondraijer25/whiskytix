@@ -97,7 +97,10 @@ async function ensureDbTableReady(): Promise<boolean> {
     if (!status.ok) return false;
     if (!dbTableInitialized) {
       for (const def of DEFAULT_COUPONS) {
-        const validUntilTs = new Date(`${def.validUntil}T23:59:59Z`);
+        const parsedValidUntil = new Date(`${def.validUntil}T23:59:59Z`);
+        const validUntilIso = isNaN(parsedValidUntil.getTime())
+          ? '2026-12-31T23:59:59.000Z'
+          : parsedValidUntil.toISOString();
         await queryClient`
           INSERT INTO discount_codes (
             code,
@@ -118,7 +121,7 @@ async function ensureDbTableReady(): Promise<boolean> {
             ${def.maxUses},
             ${def.usedCount},
             ${def.totalDiscountGrantedCents},
-            ${validUntilTs},
+            ${validUntilIso},
             ${def.isActive}
           )
           ON CONFLICT (code) DO NOTHING
@@ -127,7 +130,8 @@ async function ensureDbTableReady(): Promise<boolean> {
       dbTableInitialized = true;
     }
     return true;
-  } catch {
+  } catch (err) {
+    console.error('[CouponsRepository] ensureDbTableReady failed:', err);
     return false;
   }
 }
@@ -232,8 +236,8 @@ export class CouponsRepository {
     return inFlightCouponsSync;
   }
 
-  static async getAll(festivalId?: string): Promise<StoredCoupon[]> {
-    await this.syncFromDb();
+  static async getAll(festivalId?: string, forceSync = false): Promise<StoredCoupon[]> {
+    await this.syncFromDb(forceSync);
     const all = Array.from(memoryCoupons.values());
     if (!festivalId || festivalId === 'all') return all;
     return all.filter((c) => cityMatchesFestival(c.city, festivalId));
@@ -243,7 +247,27 @@ export class CouponsRepository {
     if (!code) return undefined;
     const clean = code.trim().toUpperCase();
     await this.syncFromDb();
-    return memoryCoupons.get(clean);
+    const cached = memoryCoupons.get(clean);
+    if (cached) return cached;
+
+    // On cache miss, perform a direct indexed lookup so newly created coupons
+    // work immediately across all Vercel serverless instances without waiting for the 30s TTL.
+    try {
+      const rows = await queryClient`
+        SELECT * FROM discount_codes WHERE UPPER(code) = ${clean} LIMIT 1
+      `;
+      if (Array.isArray(rows) && rows.length > 0) {
+        const mapped = mapDbRowToCoupon(rows[0]);
+        if (mapped.code) {
+          memoryCoupons.set(mapped.code, mapped);
+          return mapped;
+        }
+      }
+    } catch (err) {
+      console.warn('[CouponsRepository] Direct getByCode lookup failed:', err);
+    }
+
+    return undefined;
   }
 
   static async create(input: {
@@ -261,6 +285,10 @@ export class CouponsRepository {
     const maxUses = Math.max(1, Math.round(Number(input.maxUses) || 500));
     const validUntilStr = input.validUntil || '2027-12-31';
     const validUntilTimestamp = new Date(`${validUntilStr}T23:59:59Z`);
+    const validUntilIso = isNaN(validUntilTimestamp.getTime())
+      ? '2027-12-31T23:59:59.000Z'
+      : validUntilTimestamp.toISOString();
+    const requireDb = isVercel || Boolean(process.env.DATABASE_URL);
 
     try {
       const ready = await ensureDbTableReady();
@@ -285,7 +313,7 @@ export class CouponsRepository {
             ${maxUses},
             0,
             0,
-            ${isNaN(validUntilTimestamp.getTime()) ? new Date('2027-12-31T23:59:59Z') : validUntilTimestamp},
+            ${validUntilIso},
             true
           )
           ON CONFLICT (code) DO UPDATE SET
@@ -300,12 +328,21 @@ export class CouponsRepository {
         if (rows.length > 0) {
           const saved = mapDbRowToCoupon(rows[0]);
           memoryCoupons.set(cleanCode, saved);
-          saveCouponsStore();
+          lastCouponsSyncAt = Date.now();
+          if (!isVercel) {
+            saveCouponsStore();
+          }
           return saved;
         }
       }
+      if (requireDb) {
+        throw new Error('Kon kortingscode niet opslaan in database (database niet gereed).');
+      }
     } catch (err) {
-      console.warn('[CouponsRepository] DB insert fallback to local store:', err);
+      console.error('[CouponsRepository] DB insert failed:', err);
+      if (requireDb) {
+        throw err;
+      }
     }
 
     const existing = memoryCoupons.get(cleanCode);
@@ -330,6 +367,7 @@ export class CouponsRepository {
   static async toggleActive(idOrCode: string, isActive: boolean): Promise<StoredCoupon | null> {
     const clean = (idOrCode || '').trim();
     if (!clean) return null;
+    const requireDb = isVercel || Boolean(process.env.DATABASE_URL);
 
     try {
       const ready = await ensureDbTableReady();
@@ -343,12 +381,22 @@ export class CouponsRepository {
         if (rows.length > 0) {
           const updated = mapDbRowToCoupon(rows[0]);
           memoryCoupons.set(updated.code, updated);
-          saveCouponsStore();
+          lastCouponsSyncAt = Date.now();
+          if (!isVercel) {
+            saveCouponsStore();
+          }
           return updated;
         }
+        return null;
+      }
+      if (requireDb) {
+        throw new Error('Database niet gereed bij wijzigen kortingscode.');
       }
     } catch (err) {
-      console.warn('[CouponsRepository] DB toggleActive fallback:', err);
+      console.error('[CouponsRepository] DB toggleActive failed:', err);
+      if (requireDb) {
+        throw err;
+      }
     }
 
     for (const [key, val] of memoryCoupons.entries()) {
@@ -365,6 +413,7 @@ export class CouponsRepository {
   static async deleteById(idOrCode: string): Promise<boolean> {
     const clean = (idOrCode || '').trim();
     if (!clean) return false;
+    const requireDb = isVercel || Boolean(process.env.DATABASE_URL);
 
     let deletedInDb = false;
     try {
@@ -380,10 +429,21 @@ export class CouponsRepository {
           for (const r of rows) {
             memoryCoupons.delete(String(r.code).toUpperCase());
           }
+          lastCouponsSyncAt = Date.now();
         }
+        if (deletedInDb && !isVercel) {
+          saveCouponsStore();
+        }
+        return deletedInDb;
+      }
+      if (requireDb) {
+        throw new Error('Database niet gereed bij verwijderen kortingscode.');
       }
     } catch (err) {
-      console.warn('[CouponsRepository] DB delete fallback:', err);
+      console.error('[CouponsRepository] DB delete failed:', err);
+      if (requireDb) {
+        throw err;
+      }
     }
 
     for (const [key, val] of memoryCoupons.entries()) {

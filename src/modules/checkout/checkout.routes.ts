@@ -22,8 +22,8 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
    */
   server.get('/api/coupons', async (request, reply) => {
     const query = (request.query || {}) as { festivalId?: string; city?: string };
-    const coupons = await CouponsRepository.getAll(query.festivalId || query.city);
-    reply.header('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=60');
+    const coupons = await CouponsRepository.getAll(query.festivalId || query.city, true);
+    reply.header('Cache-Control', 'no-store, no-cache, must-revalidate');
     return reply.send({ success: true, coupons });
   });
 
@@ -32,31 +32,55 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
     if (!body.code || typeof body.code !== 'string') {
       return reply.status(400).send({ error: 'Kortingscode is verplicht.' });
     }
-    const coupon = await CouponsRepository.create({
-      code: body.code,
-      city: body.city || 'Alle Festivals',
-      type: body.type === 'fixed_amount' ? 'fixed_amount' : 'percentage',
-      value: Number(body.value) || 0,
-      maxUses: Number(body.maxUses) || 500,
-      validUntil: body.validUntil || '2027-12-31',
-    });
-    return reply.send({ success: true, coupon });
+    try {
+      const coupon = await CouponsRepository.create({
+        code: body.code,
+        city: body.city || 'Alle Festivals',
+        type: body.type === 'fixed_amount' ? 'fixed_amount' : 'percentage',
+        value: Number(body.value) || 0,
+        maxUses: Number(body.maxUses) || 500,
+        validUntil: body.validUntil || '2027-12-31',
+      });
+      return reply.send({ success: true, coupon });
+    } catch (err: any) {
+      server.log.error({ err }, '[POST /api/coupons] Failed to save coupon');
+      return reply.status(500).send({
+        success: false,
+        error: err?.message || 'Kortingscode opslaan in database is mislukt.',
+      });
+    }
   });
 
   server.patch('/api/coupons/:id', async (request, reply) => {
     const params = request.params as { id: string };
     const body = (request.body || {}) as { isActive?: boolean };
-    const updated = await CouponsRepository.toggleActive(params.id, Boolean(body.isActive));
-    if (!updated) {
-      return reply.status(404).send({ success: false, error: 'Kortingscode niet gevonden.' });
+    try {
+      const updated = await CouponsRepository.toggleActive(params.id, Boolean(body.isActive));
+      if (!updated) {
+        return reply.status(404).send({ success: false, error: 'Kortingscode niet gevonden.' });
+      }
+      return reply.send({ success: true, coupon: updated });
+    } catch (err: any) {
+      server.log.error({ err }, '[PATCH /api/coupons/:id] Failed to update coupon');
+      return reply.status(500).send({
+        success: false,
+        error: err?.message || 'Kortingscode bijwerken is mislukt.',
+      });
     }
-    return reply.send({ success: true, coupon: updated });
   });
 
   server.delete('/api/coupons/:id', async (request, reply) => {
     const params = request.params as { id: string };
-    const deleted = await CouponsRepository.deleteById(params.id);
-    return reply.send({ success: deleted });
+    try {
+      const deleted = await CouponsRepository.deleteById(params.id);
+      return reply.send({ success: deleted });
+    } catch (err: any) {
+      server.log.error({ err }, '[DELETE /api/coupons/:id] Failed to delete coupon');
+      return reply.status(500).send({
+        success: false,
+        error: err?.message || 'Kortingscode verwijderen is mislukt.',
+      });
+    }
   });
 
   server.post('/api/coupons/validate', async (request, reply) => {
