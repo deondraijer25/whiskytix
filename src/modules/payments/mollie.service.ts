@@ -276,7 +276,19 @@ export class MollieService {
   static async verifyPayment(
     paymentId: string,
     festivalId = 'gent'
-  ): Promise<{ isPaid: boolean; orderNumber?: string; method?: string; festivalId?: string; error?: string; payment?: any }> {
+  ): Promise<{
+    isPaid: boolean;
+    status?: string;
+    environment?: 'test' | 'live';
+    amountCents?: number;
+    refundedCents?: number;
+    chargebackCents?: number;
+    orderNumber?: string;
+    method?: string;
+    festivalId?: string;
+    error?: string;
+    payment?: any;
+  }> {
     const city = (festivalId || 'gent').toLowerCase();
     // 1. Try with festival-specific keys (both active mode and alternate mode)
     const primaryKey = this.getApiKey(city);
@@ -313,9 +325,17 @@ export class MollieService {
           const meta = (payment.metadata as any) || {};
           const orderNumber = meta.orderNumber
             || (payment.description && /Bestelling\s+(#?WF-202[^\s]+)/i.test(payment.description) ? (payment.description.match(/Bestelling\s+(#?WF-202[^\s]+)/i)?.[1] || null) : null);
+          const amountCents = Math.round(parseFloat(payment.amount?.value || '0') * 100);
+          const refundedCents = Math.round(parseFloat((payment as any).amountRefunded?.value || '0') * 100);
+          const chargebackCents = Math.round(parseFloat((payment as any).amountChargedBack?.value || '0') * 100);
 
           return {
             isPaid,
+            status: payment.status,
+            environment: apiKey.startsWith('test_') ? 'test' : 'live',
+            amountCents,
+            refundedCents,
+            chargebackCents,
             orderNumber,
             method: payment.method as string,
             festivalId: meta.festivalId || festivalId,
@@ -392,10 +412,16 @@ export class MollieService {
               : descLower.includes('gent')
               ? 'gent'
               : defaultFestivalId);
+          const amountCents = Math.round(parseFloat(p.amount?.value || '0') * 100);
+          const refundedCents = Math.round(parseFloat(p.amountRefunded?.value || '0') * 100);
+          const chargebackCents = Math.round(parseFloat(p.amountChargedBack?.value || '0') * 100);
           return {
             id: p.id,
             status: p.status,
             amountValue: p.amount?.value,
+            amountCents,
+            refundedCents,
+            chargebackCents,
             currency: p.amount?.currency || 'EUR',
             description: p.description,
             method: p.method,
@@ -638,12 +664,18 @@ export class MollieService {
       for (let i = 0; i < 6 && page && page.length > 0; i++) {
         for (const p of page) {
           if (p.status === 'paid') {
-            results.push({
-              id: p.id,
-              createdAt: p.createdAt,
-              amountEur: parseFloat(p.amount?.value || '0') || 0,
-              description: p.description || '',
-            });
+            const grossEur = parseFloat(p.amount?.value || '0') || 0;
+            const refundedEur = parseFloat((p as any).amountRefunded?.value || '0') || 0;
+            const cbEur = parseFloat((p as any).amountChargedBack?.value || '0') || 0;
+            const netEur = Math.max(0, Math.round((grossEur - refundedEur - cbEur) * 100) / 100);
+            if (netEur > 0) {
+              results.push({
+                id: p.id,
+                createdAt: p.createdAt,
+                amountEur: netEur,
+                description: p.description || '',
+              });
+            }
           }
         }
         if (!page.nextPage) break;

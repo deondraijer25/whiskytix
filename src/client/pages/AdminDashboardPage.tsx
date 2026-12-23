@@ -14,7 +14,7 @@ import {
   RefreshCw,
   Building2,
 } from 'lucide-react';
-import { Order } from '../data/mockData';
+import { Order, getOrderNetCents } from '../data/mockData';
 import { OrderDetailDrawer } from '../components/OrderDetailDrawer';
 import { useLiveCatalog } from '../data/festivalCatalog';
 import { useEnvironment } from '../context/EnvironmentContext';
@@ -61,6 +61,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isSyncingMollie, setIsSyncingMollie] = useState<boolean>(false);
   const { env: mollieEnv, setEnv: setMollieEnv } = useEnvironment();
   const [mollieStatus, setMollieStatus] = useState<MollieStatus | null>(null);
 
@@ -112,6 +113,23 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     }
   };
 
+  const handleSyncMollie = async () => {
+    if (isSyncingMollie) return;
+    setIsSyncingMollie(true);
+    try {
+      await fetch('/api/admin/sync-mollie', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ city: selectedCity, env: mollieEnv }),
+      });
+      await fetchOrders(mollieEnv);
+    } catch (err) {
+      console.error('Fout bij Mollie synchronisatie:', err);
+    } finally {
+      setIsSyncingMollie(false);
+    }
+  };
+
   useEffect(() => {
     fetchOrders(mollieEnv);
     fetchMollieStatus();
@@ -129,11 +147,20 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   }, [displayedOrders]);
 
   const totalRevenueCents = useMemo(() => {
-    return paidOrders.reduce((acc, o) => acc + (o.totalCents || 0), 0);
+    return paidOrders.reduce((acc, o) => acc + getOrderNetCents(o), 0);
   }, [paidOrders]);
 
+  const totalRefundedCents = useMemo(() => {
+    return paidOrders.reduce((acc, o) => acc + (o.refundedCents || 0) + (o.chargebackCents || 0), 0);
+  }, [paidOrders]);
+
+  const countActiveTickets = (o: Order) => {
+    if (!Array.isArray(o.tickets) || o.tickets.length === 0) return 1;
+    return o.tickets.filter((t: any) => t.status !== 'cancelled' && t.status !== 'swapped').length;
+  };
+
   const totalTicketsSold = useMemo(() => {
-    return paidOrders.reduce((acc, o) => acc + (o.tickets?.length || 1), 0);
+    return paidOrders.reduce((acc, o) => acc + countActiveTickets(o), 0);
   }, [paidOrders]);
 
   const totalOrdersCount = paidOrders.length;
@@ -146,32 +173,32 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const festivalsData = useMemo(() => {
     // Gent: Connected with Mollie
     const gentPaid = orders.filter((o) => o.city === 'gent' && o.status === 'paid');
-    const gentRevCents = gentPaid.reduce((acc, o) => acc + (o.totalCents || 0), 0);
-    const gentTickets = gentPaid.reduce((acc, o) => acc + (o.tickets?.length || 1), 0);
-    const gentTotal = ghlStats?.gent?.totalCapacity || 2360;
+    const gentRevCents = gentPaid.reduce((acc, o) => acc + getOrderNetCents(o), 0);
+    const gentTickets = gentPaid.reduce((acc, o) => acc + countActiveTickets(o), 0);
+    const gentTotal = ghlStats?.gent?.totalCapacity || 2475;
     const gentPct = ((gentTickets / gentTotal) * 100).toFixed(1);
 
-    // Den Haag: Empty / Pre-launch
+    // Den Haag: Connected with Mollie
     const dhPaid = orders.filter((o) => o.city === 'denhaag' && o.status === 'paid');
-    const dhRevCents = dhPaid.reduce((acc, o) => acc + (o.totalCents || 0), 0);
-    const dhTickets = dhPaid.reduce((acc, o) => acc + (o.tickets?.length || 1), 0);
-    const dhTotal = ghlStats?.denhaag?.totalCapacity || 7663;
+    const dhRevCents = dhPaid.reduce((acc, o) => acc + getOrderNetCents(o), 0);
+    const dhTickets = dhPaid.reduce((acc, o) => acc + countActiveTickets(o), 0);
+    const dhTotal = ghlStats?.denhaag?.totalCapacity || 7840;
     const dhPct = ((dhTickets / dhTotal) * 100).toFixed(1);
 
-    // Amsterdam: Empty / Pre-launch
+    // Amsterdam: Connected with Mollie
     const amsPaid = orders.filter((o) => o.city === 'amsterdam' && o.status === 'paid');
-    const amsRevCents = amsPaid.reduce((acc, o) => acc + (o.totalCents || 0), 0);
-    const amsTickets = amsPaid.reduce((acc, o) => acc + (o.tickets?.length || 1), 0);
-    const amsTotal = ghlStats?.amsterdam?.totalCapacity || 2860;
+    const amsRevCents = amsPaid.reduce((acc, o) => acc + getOrderNetCents(o), 0);
+    const amsTickets = amsPaid.reduce((acc, o) => acc + countActiveTickets(o), 0);
+    const amsTotal = ghlStats?.amsterdam?.totalCapacity || 1320;
     const amsPct = ((amsTickets / amsTotal) * 100).toFixed(1);
 
     return [
       {
         id: 'gent',
         name: 'Gents Whisky Festival',
-        edition: '21e Editie',
+        edition: '26e Editie',
         location: 'De Oude Vismijn Gent',
-        dates: '2, 3 en 4 Okt 2026',
+        dates: '1 en 2 Okt 2027',
         isLive: true,
         accountInfo: 'Eigen Mollie Account (Gent)',
         statusLabel: mollieEnv === 'live' ? 'Mollie Live Actief' : 'Mollie Testmodus',
@@ -186,9 +213,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       {
         id: 'denhaag',
         name: 'International Whisky Festival Den Haag',
-        edition: '25e Jubileum Editie',
+        edition: '26e Editie',
         location: 'Grote Kerk Den Haag',
-        dates: '13, 14 en 15 Nov 2026',
+        dates: '12, 13 en 14 Nov 2027',
         isLive: true,
         accountInfo: 'Highland Consultancy B.V. (NL)',
         statusLabel: mollieEnv === 'live' ? 'Mollie Live Actief' : 'Mollie Testmodus',
@@ -202,20 +229,20 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       },
       {
         id: 'amsterdam',
-        name: 'Whisky Weekend Amsterdam',
-        edition: '2e Editie',
+        name: 'Amsterdam Whisky Festival',
+        edition: 'Editie 2027',
         location: 'De Hallen Amsterdam',
-        dates: '15, 16 en 17 Jan 2027',
-        isLive: false,
-        accountInfo: 'Gezamenlijk Account (NL)',
-        statusLabel: 'In Voorbereiding',
-        statusType: 'prep',
+        dates: 'Zaterdag 16 Jan 2027',
+        isLive: true,
+        accountInfo: 'Highland Consultancy B.V. (NL)',
+        statusLabel: mollieEnv === 'live' ? 'Mollie Live Actief' : 'Mollie Testmodus',
+        statusType: mollieEnv === 'live' ? 'live' : 'test',
         revenueCents: amsRevCents,
         ticketsSold: amsTickets,
         ticketsTotal: amsTotal,
         pct: amsPct,
-        vipNote: 'Beschikbaar bij start verkoop',
-        ticketTypesCount: ghlStats?.amsterdam?.ticketTypesCount || 22,
+        vipNote: 'Verkoop actief',
+        ticketTypesCount: ghlStats?.amsterdam?.ticketTypesCount || 8,
       },
     ];
   }, [orders, mollieEnv, ghlStats]);
@@ -243,7 +270,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             3-Steden Festival Cockpit
           </h1>
           <p className="text-xs sm:text-sm text-[#4c5752] mt-0.5 font-medium">
-            Overkoepelend inzicht in omzet, zaalcapaciteit en tickets.
+            Centraal inzicht in omzet, zaalcapaciteit en tickets.
           </p>
         </div>
 
@@ -259,6 +286,18 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           >
             <RefreshCw className={`w-3.5 h-3.5 text-[#006448] ${ghlLoading ? 'animate-spin' : ''}`} />
             <span>{ghlLoading ? 'CRM laden...' : 'Leadfabriek CRM Sync'}</span>
+          </button>
+
+          {/* Mollie Directe Pariteit Sync Knop */}
+          <button
+            type="button"
+            onClick={handleSyncMollie}
+            disabled={isSyncingMollie}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border-2 border-[#1D1C1A] bg-[#FCFAF7] hover:bg-[#d8e7e2] text-[#1D1C1A] shadow-[2px_2px_0px_rgba(29,28,26,0.9)] cursor-pointer text-xs font-bold transition-all disabled:opacity-50"
+            title="Synchroniseer directe betalingen en terugbetalingen met Mollie"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 text-[#006448] ${isSyncingMollie ? 'animate-spin' : ''}`} />
+            <span>{isSyncingMollie ? 'Mollie sync...' : 'Mollie Sync'}</span>
           </button>
 
           <MollieEnvToggle />
@@ -291,7 +330,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           <div className="bg-[#FCFAF7] border-2 border-[#1D1C1A] rounded p-3.5 sm:p-5 shadow-[3px_3px_0px_rgba(29,28,26,0.9)] sm:shadow-[4px_4px_0px_rgba(29,28,26,0.9)]">
             <div className="flex items-center justify-between text-[#4c5752] mb-1">
               <span className="text-xs font-bold truncate">
-                Bruto omzet
+                Netto omzet
               </span>
               <div className="w-6 h-6 sm:w-7 sm:h-7 rounded bg-[#d8e7e2] text-[#006448] flex items-center justify-center font-bold text-xs border border-[#8ba198]">
                 €
@@ -302,6 +341,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             </div>
             <div className="mt-1 sm:mt-2 text-xs font-medium text-[#4c5752] truncate">
               {paidOrders.length} transacties
+              {totalRefundedCents > 0
+                ? ` · € ${(totalRefundedCents / 100).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} retour`
+                : ''}
             </div>
           </div>
 

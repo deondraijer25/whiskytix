@@ -20,11 +20,13 @@ import {
   INITIAL_SESSIONS,
   Order,
   SessionCapacity,
+  getOrderNetCents,
 } from '../data/mockData';
 import { OrderDetailDrawer } from '../components/OrderDetailDrawer';
 import { useEnvironment } from '../context/EnvironmentContext';
 import { MollieEnvToggle } from '../components/MollieEnvToggle';
 import { SalesYoYChartCard } from '../components/SalesYoYChartCard';
+import { useLiveCatalog } from '../data/festivalCatalog';
 
 const CITY_THEMES: Record<string, {
   primary: string;
@@ -75,6 +77,7 @@ export const FestivalOverviewPage: React.FC = () => {
   const [orders, setOrders] = useState<Order[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const { env: mollieEnv } = useEnvironment();
+  const { items: liveCatalogItems, stats: liveCatalogStats } = useLiveCatalog(cityId);
   const fetchIdRef = React.useRef(0);
 
   const theme = CITY_THEMES[cityId] || CITY_THEMES.denhaag;
@@ -124,22 +127,62 @@ export const FestivalOverviewPage: React.FC = () => {
   }, [orders]);
 
   const totalRevenueCents = useMemo(() => {
-    return paidOrders.reduce((acc, o) => acc + (o.totalCents || 0), 0);
+    return paidOrders.reduce((acc, o) => acc + getOrderNetCents(o), 0);
+  }, [paidOrders]);
+
+  const totalRefundedCents = useMemo(() => {
+    return paidOrders.reduce((acc, o) => acc + (o.refundedCents || 0) + (o.chargebackCents || 0), 0);
   }, [paidOrders]);
 
   const totalTicketsSold = useMemo(() => {
-    return paidOrders.reduce((acc, o) => acc + (o.tickets?.length || 1), 0);
+    return paidOrders.reduce((acc, o) => {
+      if (!Array.isArray(o.tickets) || o.tickets.length === 0) return acc + 1;
+      const activeCount = o.tickets.filter((t: any) => t.status !== 'cancelled' && t.status !== 'swapped').length;
+      return acc + activeCount;
+    }, 0);
   }, [paidOrders]);
 
-  const totalMax = activeFestival.ticketsTotal;
+  const liveCityCap = (liveCatalogStats as any)?.[cityId]?.totalCapacity;
+  const totalMax = liveCityCap && liveCityCap > 0 ? liveCityCap : activeFestival.ticketsTotal;
   const soldPct = totalMax > 0 ? ((totalTicketsSold / totalMax) * 100).toFixed(1) : '0.0';
   const totalOrdersCount = paidOrders.length;
   const averageOrderValueCents = totalOrdersCount > 0 ? Math.round(totalRevenueCents / totalOrdersCount) : 0;
 
-  // Real capacity calculation for sessions
+  // Real capacity calculation for sessions directly from live Leadfabriek CRM catalog (1-on-1 match)
   const sessions = useMemo<SessionCapacity[]>(() => {
-    const rawSessions = INITIAL_SESSIONS.filter((s: any) => s.city === cityId);
-    return rawSessions.map((session: any) => {
+    const liveEntreeItems = (liveCatalogItems || []).filter(
+      (ci: any) => ci.category === 'entree' && !ci.isHidden && ci.statusBadge !== 'hidden'
+    );
+
+    const sourceSessions: Array<{ id: string; city: any; name: string; day: string; time: string; max: number; isSoldOut?: boolean }> =
+      liveEntreeItems.length > 0
+        ? liveEntreeItems.map((ci: any) => ({
+            id: ci.id,
+            city: cityId,
+            name: ci.title || 'Entree Sessie',
+            day: ci.dateStr || 'Datum volgt',
+            time: (ci.timeStr || '').replace(/\s*uur\s*$/i, '').trim() || '13:00 - 17:00',
+            max: Number(ci.capacity) || 550,
+            isSoldOut: Boolean(ci.isSoldOut),
+          }))
+        : INITIAL_SESSIONS.filter((s: any) => s.city === cityId).map((s: any) => ({
+            ...s,
+            time: String(s.time || '').replace(/\s*uur\s*$/i, '').trim(),
+          }));
+
+    sourceSessions.sort((a, b) => {
+      const aStr = `${a.day} ${a.name}`.toLowerCase();
+      const bStr = `${b.day} ${b.name}`.toLowerCase();
+      const da = aStr.includes('vrijdag') ? 1 : aStr.includes('zaterdag') ? 2 : aStr.includes('zondag') ? 3 : 9;
+      const db = bStr.includes('vrijdag') ? 1 : bStr.includes('zaterdag') ? 2 : bStr.includes('zondag') ? 3 : 9;
+      if (da !== db) return da - db;
+      const aVip = aStr.includes('vip') ? 0 : 1;
+      const bVip = bStr.includes('vip') ? 0 : 1;
+      if (aVip !== bVip) return aVip - bVip;
+      return a.time.localeCompare(b.time);
+    });
+
+    return sourceSessions.map((session) => {
       const sName = session.name.toLowerCase();
       const isVip = sName.includes('vip');
       const isVrAvond = sName.includes('vrijdag') && sName.includes('avond');
@@ -152,15 +195,20 @@ export const FestivalOverviewPage: React.FC = () => {
         if (Array.isArray(o.tickets)) {
           o.tickets.forEach((t: any) => {
             if (t.status === 'cancelled' || t.status === 'swapped') return;
+            // 1. Primary exact match by GHL ticketTypeId
+            if (t.ticketTypeId && session.id && t.ticketTypeId === session.id) {
+              soldCount++;
+              return;
+            }
             const ts = (t.session || '').toLowerCase();
-            if (!ts || ts.includes('masterclass') || ts.includes('botteling') || ts.includes('munt') || ts.includes('glencairn') || ts.includes('tram') || ts.includes('boot') || ts.includes('rondleiding')) {
+            if (!ts || ts.includes('masterclass') || ts.includes('botteling') || ts.includes('munt') || ts.includes('glencairn') || ts.includes('tram') || ts.includes('boot') || ts.includes('rondleiding') || ts.includes('warehouse') || ts.includes('trail') || ts.includes('vaten') || ts.includes('workshop')) {
               return;
             }
             if (
               (isVip && ts.includes('vip')) ||
               (isVrAvond && ts.includes('vrijdag') && !ts.includes('vip')) ||
-              (isZaMiddag && ts.includes('zaterdag') && ts.includes('middag')) ||
-              (isZaAvond && ts.includes('zaterdag') && ts.includes('avond')) ||
+              (isZaMiddag && (ts.includes('zaterdag') || ts.includes('16 januari')) && ts.includes('middag')) ||
+              (isZaAvond && (ts.includes('zaterdag') || ts.includes('16 januari')) && ts.includes('avond')) ||
               (isZoMiddag && ts.includes('zondag')) ||
               ts.includes(sName.replace(' sessie', '').replace('entree ', ''))
             ) {
@@ -172,10 +220,11 @@ export const FestivalOverviewPage: React.FC = () => {
       return {
         ...session,
         sold: soldCount,
-        isSoldOut: soldCount >= session.max,
+        reserved: 0,
+        isSoldOut: Boolean(session.isSoldOut) || (session.max > 0 && soldCount >= session.max),
       };
     });
-  }, [cityId, paidOrders]);
+  }, [cityId, paidOrders, liveCatalogItems]);
 
   const isPrelaunch = false;
 
@@ -245,7 +294,7 @@ export const FestivalOverviewPage: React.FC = () => {
           <div className="bg-[#FCFAF7] border-2 border-[#1D1C1A] rounded p-3.5 sm:p-5 shadow-[3px_3px_0px_rgba(29,28,26,0.9)]">
             <div className="flex items-center justify-between text-[#4c5752] mb-1">
               <span className="text-xs font-bold truncate">
-                Bruto omzet
+                Netto omzet
               </span>
               <div className={`w-6 h-6 rounded ${theme.badgeBg} ${theme.accentText} flex items-center justify-center font-bold text-xs border ${theme.badgeBorder}`}>
                 €
@@ -255,7 +304,13 @@ export const FestivalOverviewPage: React.FC = () => {
               € {(totalRevenueCents / 100).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </div>
             <div className="mt-1 text-xs font-medium text-[#4c5752] truncate">
-              {isPrelaunch ? 'Kaartverkoop opent binnenkort' : `${paidOrders.length} transacties`}
+              {isPrelaunch
+                ? 'Kaartverkoop opent binnenkort'
+                : `${paidOrders.length} transacties${
+                    totalRefundedCents > 0
+                      ? ` · € ${(totalRefundedCents / 100).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} retour`
+                      : ''
+                  }`}
             </div>
           </div>
 
@@ -382,7 +437,7 @@ export const FestivalOverviewPage: React.FC = () => {
                   </h3>
                   <div className="flex items-center gap-1 text-xs text-[#4c5752] font-semibold mb-3">
                     <Clock className={`w-3.5 h-3.5 ${theme.accentText}`} />
-                    <span>{session.time} uur</span>
+                    <span>{session.time.toLowerCase().includes('uur') ? session.time : `${session.time} uur`}</span>
                   </div>
 
                   {/* Progress Meter */}
@@ -477,7 +532,7 @@ export const FestivalOverviewPage: React.FC = () => {
                     <div className="pt-2 border-t border-[#c1d4ce] flex items-center justify-between gap-2 text-xs">
                       <div className="flex items-center gap-2">
                         <span className="font-extrabold text-sm text-[#1D1C1A]">
-                          € {(order.totalCents / 100).toFixed(2).replace('.', ',')}
+                          € {(getOrderNetCents(order) / 100).toFixed(2).replace('.', ',')}
                         </span>
                         <span className="font-extrabold text-[11px] bg-[#FAF7F2] border border-[#c1d4ce] px-2 py-0.5 rounded text-[#1D1C1A]">
                           {ticketCount} {ticketCount === 1 ? 'ticket' : 'tickets'}
@@ -546,7 +601,7 @@ export const FestivalOverviewPage: React.FC = () => {
                         </span>
                       </td>
                       <td className="py-2.5 px-3 font-extrabold text-[#1D1C1A]">
-                        € {(order.totalCents / 100).toFixed(2).replace('.', ',')}
+                        € {(getOrderNetCents(order) / 100).toFixed(2).replace('.', ',')}
                       </td>
                       <td className="py-2.5 px-3">
                         {order.status === 'paid' ? (

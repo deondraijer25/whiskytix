@@ -15,6 +15,7 @@ import {
   ArrowLeftRight
 } from 'lucide-react';
 import { INITIAL_FESTIVALS } from '../data/mockData';
+import { getCityTheme } from '../data/cityThemes';
 import { useEnvironment } from '../context/EnvironmentContext';
 import { MollieEnvToggle } from '../components/MollieEnvToggle';
 
@@ -63,6 +64,7 @@ export const TicketsMonitorPage: React.FC = () => {
 
   const activeFestival = cityId ? INITIAL_FESTIVALS.find((f: any) => f.id === cityId) : null;
   const effectiveCity = cityId || selectedCity;
+  const cityTheme = getCityTheme(cityId || (selectedCity !== 'all' ? selectedCity : 'denhaag'));
 
   const fetchTickets = async (targetEnv?: 'test' | 'live') => {
     try {
@@ -87,7 +89,7 @@ export const TicketsMonitorPage: React.FC = () => {
     const interval = setInterval(() => {
       if (document.visibilityState === 'hidden') return;
       fetchTickets(mollieEnv);
-    }, 10000);
+    }, 60000);
     return () => clearInterval(interval);
   }, [mollieEnv]);
 
@@ -184,14 +186,14 @@ export const TicketsMonitorPage: React.FC = () => {
       <div className="bg-[#FCFAF7] border-2 border-[#1D1C1A] rounded-lg p-6 shadow-[5px_5px_0px_rgba(29,28,26,0.9)] flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 mb-1 flex-wrap">
-            <span className="text-xs font-extrabold uppercase tracking-widest text-[#006448] bg-[#d8e7e2] px-2 py-0.5 rounded border border-[#8ba198]">
+            <span className={`text-xs font-extrabold uppercase tracking-widest px-2 py-0.5 rounded border ${cityTheme.badgeClass}`}>
               {activeFestival ? `${activeFestival.name} • Barcode Engine` : 'Centrale Barcode & PDF Monitor'}
             </span>
             <span className="text-xs text-[#4c5752] font-semibold">• HMAC-SHA256 Beveiligd</span>
             <span
               className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${
                 mollieEnv === 'live'
-                  ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                  ? cityTheme.badgeClass
                   : 'bg-amber-100 text-amber-800 border-amber-300'
               }`}
             >
@@ -225,7 +227,7 @@ export const TicketsMonitorPage: React.FC = () => {
         <div className="bg-[#FCFAF7] border-2 border-[#1D1C1A] rounded p-4 shadow-[3px_3px_0px_rgba(29,28,26,0.9)]">
           <div className="flex items-center justify-between text-[#4c5752] mb-1">
             <span className="text-xs font-extrabold uppercase tracking-wider">Totaal Gemint</span>
-            <QrCode className="w-4 h-4 text-[#006448]" />
+            <QrCode className={`w-4 h-4 ${cityTheme.textClass}`} />
           </div>
           <div className="text-2xl font-extrabold text-[#1D1C1A]">{totalCount}</div>
           <p className="text-[11px] text-[#7A7268] mt-0.5">Officiële e-tickets gegenereerd</p>
@@ -234,9 +236,9 @@ export const TicketsMonitorPage: React.FC = () => {
         <div className="bg-[#FCFAF7] border-2 border-[#1D1C1A] rounded p-4 shadow-[3px_3px_0px_rgba(29,28,26,0.9)]">
           <div className="flex items-center justify-between text-[#4c5752] mb-1">
             <span className="text-xs font-extrabold uppercase tracking-wider">Actief Geldig</span>
-            <ShieldCheck className="w-4 h-4 text-[#006448]" />
+            <ShieldCheck className={`w-4 h-4 ${cityTheme.textClass}`} />
           </div>
-          <div className="text-2xl font-extrabold text-[#006448]">{validCount}</div>
+          <div className={`text-2xl font-extrabold ${cityTheme.textClass}`}>{validCount}</div>
           <p className="text-[11px] text-[#7A7268] mt-0.5">Klaar voor de scanner</p>
         </div>
 

@@ -1,13 +1,18 @@
 {
   "functions": {
     "api/index.ts": {
-      "maxDuration": 60
+      "maxDuration": 60,
+      "includeFiles": "src/assets/**"
     }
   },
   "crons": [
     {
       "path": "/api/cron/stock-cleanup",
       "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/cron/mollie-reconcile",
+      "schedule": "*/10 * * * *"
     }
   ],
   "headers": [

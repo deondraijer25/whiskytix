@@ -2,11 +2,14 @@ import { FastifyInstance } from 'fastify';
 import crypto from 'crypto';
 import { OrdersRepository, StoredOrderItem, StoredOrder, parseItemsSummary } from '../orders/orders.repository.js';
 import { MollieService, sandboxPayments } from '../payments/mollie.service.js';
+import { reconcileMollieWithSupabase } from '../payments/mollie-reconcile.service.js';
 import { verifyQrPayload } from '../tickets/qr.service.js';
 import { GhlSyncService } from '../ghl/ghl.sync.service.js';
 import { GhlCatalogService } from '../ghl/ghl.catalog.service.js';
 import { CouponsRepository } from '../coupons/coupons.repository.js';
 import { ConscriboService } from '../conscribo/conscribo.service.js';
+import { generateGiftCardPdf } from '../tickets/giftcard-pdf.service.js';
+import { GiftCardEmailService } from '../ghl/giftcard-email.service.js';
 
 // Concurrency Mutex Lock for Pre-Payment Stock Reservation (prevents race condition when 50+ buyers click Betalen at the exact same millisecond)
 let stockReservationQueue: Promise<any> = Promise.resolve();
@@ -21,10 +24,18 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
    * 0. COUPONS & PROMO CODES MANAGEMENT + VALIDATION (PostgreSQL / Supabase synced)
    */
   server.get('/api/coupons', async (request, reply) => {
-    const query = (request.query || {}) as { festivalId?: string; city?: string };
-    const coupons = await CouponsRepository.getAll(query.festivalId || query.city, true);
-    reply.header('Cache-Control', 'no-store, no-cache, must-revalidate');
-    return reply.send({ success: true, coupons });
+    try {
+      const query = (request.query || {}) as { festivalId?: string; city?: string };
+      const coupons = await CouponsRepository.getAll(query.festivalId || query.city, true);
+      reply.header('Cache-Control', 'no-store, no-cache, must-revalidate');
+      return reply.send({ success: true, coupons });
+    } catch (err: any) {
+      server.log.error({ err }, '[GET /api/coupons] Database niet bereikbaar');
+      return reply.status(503).send({
+        success: false,
+        error: 'Kortingscodes konden tijdelijk niet uit de database worden geladen. Probeer het opnieuw.',
+      });
+    }
   });
 
   server.post('/api/coupons', async (request, reply) => {
@@ -251,27 +262,37 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
           cleanPromo = '';
         } else if (!couponCheck.isIwsMember) {
           validatedPromoCheck = couponCheck;
-          const isEntreeOnlyPromo = (couponCheck.code || cleanPromo).toUpperCase() === 'NEW10';
-          const eligibleBaseCents = isEntreeOnlyPromo
-            ? Math.max(0, entreeSubtotalCents - iwsDiscountCents)
-            : Math.max(0, subtotalCents - iwsDiscountCents);
-          if (couponCheck.type === 'percentage' && couponCheck.value) {
-            promoDiscountCents = Math.min(
-              eligibleBaseCents,
-              Math.round(eligibleBaseCents * (couponCheck.value / 100))
-            );
-          } else if (couponCheck.type === 'fixed_amount' && couponCheck.valueCents) {
-            promoDiscountCents = Math.min(eligibleBaseCents, couponCheck.valueCents);
+          if (couponCheck.isGiftCard && couponCheck.valueCents) {
+            // Cadeaubon dekt het volledige eindbedrag inclusief service- en eventuele verzendkosten
+            const totalBeforeGiftCardCents = Math.max(0, subtotalCents - iwsDiscountCents) + feeCents + shippingCents;
+            promoDiscountCents = Math.min(totalBeforeGiftCardCents, couponCheck.valueCents);
+          } else {
+            const isEntreeOnlyPromo = (couponCheck.code || cleanPromo).toUpperCase() === 'NEW10';
+            const eligibleBaseCents = isEntreeOnlyPromo
+              ? Math.max(0, entreeSubtotalCents - iwsDiscountCents)
+              : Math.max(0, subtotalCents - iwsDiscountCents);
+            if (couponCheck.type === 'percentage' && couponCheck.value) {
+              promoDiscountCents = Math.min(
+                eligibleBaseCents,
+                Math.round(eligibleBaseCents * (couponCheck.value / 100))
+              );
+            } else if (couponCheck.type === 'fixed_amount' && couponCheck.valueCents) {
+              promoDiscountCents = Math.min(eligibleBaseCents, couponCheck.valueCents);
+            }
           }
         }
       }
 
+      const isGiftCardApplied = Boolean(validatedPromoCheck && validatedPromoCheck.isGiftCard);
+      const maxDiscountCapCents = isGiftCardApplied
+        ? subtotalCents + feeCents + shippingCents
+        : subtotalCents;
+
       if (cleanIws || (promoCode && typeof promoCode === 'string' && promoCode.trim())) {
-        finalDiscountCents = Math.min(subtotalCents, iwsDiscountCents + promoDiscountCents);
+        finalDiscountCents = Math.min(maxDiscountCapCents, iwsDiscountCents + promoDiscountCents);
       }
 
-      const discountedSubtotalCents = Math.max(0, subtotalCents - finalDiscountCents);
-      const totalCents = discountedSubtotalCents + feeCents + shippingCents;
+      const totalCents = Math.max(0, subtotalCents + feeCents + shippingCents - finalDiscountCents);
 
       // Atomic Pre-payment Capacity & Stock Protection + Pending Order Creation
       const stockAndOrderResult = await withStockReservationLock(async () => {
@@ -360,6 +381,9 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
           subtotalCents,
           discountCents: finalDiscountCents,
           totalCents,
+          discountCodeId: validatedPromoCheck?.id || null,
+          promoCode: validatedPromoCheck?.code || cleanPromo || undefined,
+          promoDiscountCents,
           status: 'pending',
           createdAt: new Date().toISOString(),
           expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(), // 15 min stock hold TTL
@@ -415,9 +439,8 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
           syncToConscribo: false, // Sync to Conscribo iwf_2027 ONLY once payment is confirmed in markOrderPaid
         });
       }
-      if (validatedPromoCheck && cleanPromo && promoDiscountCents > 0) {
-        await CouponsRepository.recordRedemption(cleanPromo, promoDiscountCents);
-      }
+      // Note: Promo coupon redemption is recorded idempotently inside OrdersRepository.markOrderPaid()
+      // ONLY once Mollie confirms payment (never during pending create-order).
 
       // Initialize Payment via Mollie
       const host = request.headers.host || 'localhost:4000';
@@ -472,6 +495,22 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
         }
       }
 
+      // Direct € 0,00 afronding (bijv. wanneer een cadeaubon het volledige eindbedrag dekt)
+      if (totalCents === 0) {
+        const paidZeroOrder = await OrdersRepository.markOrderPaid(orderNumber, {
+          paymentMethod: isGiftCardApplied ? 'giftcard' : 'discount',
+        });
+        return reply.send({
+          success: true,
+          orderNumber,
+          orderId,
+          totalCents: 0,
+          paidImmediately: true,
+          checkoutUrl: redirectUrl,
+          issuedTicketsCount: paidZeroOrder?.tickets?.length || 0,
+        });
+      }
+
       const payment = await MollieService.createPayment({
         orderNumber,
         amountCents: totalCents,
@@ -483,9 +522,14 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
         metadata: baseMetadata,
       }, festivalId);
 
-      // Update order with Mollie payment ID in memory and database
+      // Update order with Mollie payment ID & exact environment in memory and database
+      const paymentEnv: 'test' | 'live' =
+        payment.isSandboxSimulator || payment.paymentId.startsWith('tr_test_') || MollieService.getActiveMode(festivalId) === 'test'
+          ? 'test'
+          : 'live';
       storedOrder.molliePaymentId = payment.paymentId;
-      await OrdersRepository.updateMolliePaymentId(orderNumber, payment.paymentId);
+      storedOrder.environment = paymentEnv;
+      await OrdersRepository.updateMolliePaymentId(orderNumber, payment.paymentId, paymentEnv);
 
       return reply.send({
         success: true,
@@ -498,6 +542,404 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
     } catch (err: any) {
       server.log.error(err);
       return reply.status(500).send({ error: 'Fout bij aanmaken bestelling: ' + err.message });
+    }
+  });
+
+  /**
+   * 1B. GIFT CARDS (CADEAUBONNEN) — CHECKOUT, PDF, STATUS, MANUAL ISSUE & RESEND
+   */
+  server.post('/api/gift-cards/create-order', async (request, reply) => {
+    try {
+      const body = (request.body || {}) as any;
+      const festivalId = (['denhaag', 'amsterdam', 'gent'].includes(String(body.festivalId || '').toLowerCase())
+        ? String(body.festivalId).toLowerCase()
+        : 'denhaag') as 'denhaag' | 'amsterdam' | 'gent';
+
+      const rawEur = Number(body.amountEur ?? (Number(body.amountCents || 0) / 100));
+      const amountCents = Math.round(rawEur * 100);
+      if (!Number.isFinite(amountCents) || amountCents < 1500 || amountCents > 50000) {
+        return reply.status(400).send({
+          error: 'Kies een geldig cadeaubonbedrag tussen € 15,00 en € 500,00.',
+        });
+      }
+
+      const buyerFirstName = String(body.firstName || '').trim();
+      const buyerLastName = String(body.lastName || '').trim();
+      const buyerName = String(body.buyerName || `${buyerFirstName} ${buyerLastName}`.trim() || '').trim();
+      const buyerEmail = String(body.buyerEmail || body.customerEmail || '').trim().toLowerCase();
+      if (!buyerName || !buyerEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyerEmail)) {
+        return reply.status(400).send({ error: 'Vul jouw naam en een geldig e-mailadres in.' });
+      }
+
+      const deliveryMode: 'self' | 'recipient' = body.deliveryMode === 'recipient' ? 'recipient' : 'self';
+      const recipientName = String(body.recipientName || '').trim();
+      const recipientEmail = String(body.recipientEmail || '').trim().toLowerCase();
+      const personalMessage = String(body.personalMessage || '').trim().slice(0, 220);
+
+      if (deliveryMode === 'recipient') {
+        if (!recipientName || !recipientEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail)) {
+          return reply.status(400).send({
+            error: 'Vul de naam en een geldig e-mailadres van de ontvanger in.',
+          });
+        }
+      }
+
+      const orderNumber = OrdersRepository.generateOrderNumber(festivalId);
+      const orderId = crypto.randomUUID();
+      const eurFormatted = (amountCents / 100).toFixed(2).replace('.', ',');
+
+      const defaultExpiry = new Date();
+      defaultExpiry.setFullYear(defaultExpiry.getFullYear() + 2);
+      const validUntil = defaultExpiry.toISOString().slice(0, 10);
+
+      const giftItem: StoredOrderItem = {
+        id: crypto.randomUUID(),
+        orderId,
+        ticketTypeId: `giftcard-${festivalId}`,
+        title: `Whisky Festival Cadeaubon (€ ${eurFormatted})`,
+        quantity: 1,
+        unitPriceCents: amountCents,
+        category: 'giftcard',
+        giftCard: {
+          deliveryMode,
+          buyerName,
+          buyerEmail,
+          recipientName: recipientName || undefined,
+          recipientEmail: deliveryMode === 'recipient' ? recipientEmail : undefined,
+          personalMessage: personalMessage || undefined,
+          amountCents,
+          validUntil,
+        },
+      };
+
+      const storedOrder = await OrdersRepository.createOrder({
+        id: orderId,
+        orderNumber,
+        festivalId,
+        customerName: buyerName,
+        firstName: buyerFirstName || buyerName.split(/\s+/)[0],
+        lastName: buyerLastName || buyerName.split(/\s+/).slice(1).join(' '),
+        customerEmail: buyerEmail,
+        portalBaseUrl: body.portalBaseUrl,
+        subtotalCents: amountCents,
+        discountCents: 0,
+        totalCents: amountCents, // € 0,00 servicekosten voor cadeaubonnen
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+        items: [giftItem],
+      });
+
+      const host = request.headers.host || 'localhost:4000';
+      const protocol = host.includes('localhost') ? (request.protocol || 'http') : 'https';
+      const baseUrl = `${protocol}://${host}`;
+      const cleanOrderNum = orderNumber.replace(/^#+/, '');
+      const clientReturnUrl = body.returnUrl || body.redirectUrl;
+      const redirectUrl = clientReturnUrl
+        ? `${clientReturnUrl}${clientReturnUrl.includes('?') ? '&' : '?'}giftcardOrder=${encodeURIComponent(cleanOrderNum)}`
+        : `${baseUrl}/order/confirmation?giftcardOrder=${encodeURIComponent(cleanOrderNum)}`;
+      const webhookUrl = `${baseUrl}/api/payments/webhook`;
+
+      const payment = await MollieService.createPayment(
+        {
+          orderNumber,
+          amountCents,
+          description: `Whisky Festival Cadeaubon € ${eurFormatted} (${orderNumber})`,
+          redirectUrl,
+          webhookUrl,
+          customerEmail: buyerEmail,
+          customerName: buyerName,
+          metadata: {
+            orderNumber,
+            orderId,
+            festivalId,
+            orderType: 'giftcard',
+            customerName: buyerName.slice(0, 55),
+            customerEmail: buyerEmail.slice(0, 75),
+            itemsSummary: `1x Whisky Festival Cadeaubon (€ ${eurFormatted})`,
+          },
+        },
+        festivalId
+      );
+
+      const gcPaymentEnv: 'test' | 'live' =
+        payment.isSandboxSimulator || payment.paymentId.startsWith('tr_test_') || MollieService.getActiveMode(festivalId) === 'test'
+          ? 'test'
+          : 'live';
+      storedOrder.molliePaymentId = payment.paymentId;
+      storedOrder.environment = gcPaymentEnv;
+      await OrdersRepository.updateMolliePaymentId(orderNumber, payment.paymentId, gcPaymentEnv);
+
+      return reply.send({
+        success: true,
+        orderNumber,
+        orderId,
+        totalCents: amountCents,
+        checkoutUrl: payment.checkoutUrl,
+        isSandboxSimulator: payment.isSandboxSimulator,
+      });
+    } catch (err: any) {
+      server.log.error(err);
+      return reply.status(500).send({ error: 'Kon cadeaubon-bestelling niet aanmaken: ' + err.message });
+    }
+  });
+
+  server.get('/api/gift-cards/by-order/:orderNumber', async (request, reply) => {
+    try {
+      const params = request.params as { orderNumber: string };
+      const rawOrder = (params.orderNumber || '').trim();
+      if (!rawOrder) return reply.status(400).send({ error: 'Ordernummer ontbreekt.' });
+
+      let giftCard = await CouponsRepository.getBySourceOrderNumber(rawOrder);
+      const order = await OrdersRepository.findOrder(rawOrder);
+
+      // If Mollie already marked the payment paid before webhook landed, verify & fulfill now
+      if (!giftCard && order && order.status !== 'paid' && order.molliePaymentId) {
+        try {
+          const verification = await MollieService.verifyPayment(order.molliePaymentId, order.festivalId);
+          if (verification.isPaid) {
+            await OrdersRepository.markOrderPaid(order.orderNumber, {
+              paymentMethod: verification.method || 'ideal',
+            });
+            giftCard = await CouponsRepository.getBySourceOrderNumber(order.orderNumber);
+          }
+        } catch {}
+      } else if (!giftCard && order && order.status === 'paid') {
+        await OrdersRepository.markOrderPaid(order.orderNumber);
+        giftCard = await CouponsRepository.getBySourceOrderNumber(order.orderNumber);
+      }
+
+      if (!giftCard) {
+        return reply.status(404).send({
+          success: false,
+          status: order?.status || 'pending',
+          error: 'Cadeaubon is nog niet vrijgegeven (betaling nog niet bevestigd).',
+        });
+      }
+
+      const cityKey = order?.festivalId || 'denhaag';
+      return reply.send({
+        success: true,
+        orderNumber: order?.orderNumber || giftCard.sourceOrderNumber,
+        giftCard: {
+          code: giftCard.code,
+          initialAmountCents: giftCard.initialAmountCents ?? giftCard.value,
+          remainingAmountCents: giftCard.remainingAmountCents ?? giftCard.value,
+          buyerName: giftCard.buyerName,
+          buyerEmail: giftCard.buyerEmail,
+          recipientName: giftCard.recipientName,
+          recipientEmail: giftCard.recipientEmail,
+          personalMessage: giftCard.personalMessage,
+          deliveryMode: giftCard.deliveryMode || 'self',
+          validUntil: giftCard.validUntil,
+          pdfUrl: `/api/gift-cards/${encodeURIComponent(giftCard.code)}/pdf?city=${encodeURIComponent(cityKey)}`,
+        },
+      });
+    } catch (err: any) {
+      server.log.error(err);
+      return reply.status(500).send({ error: 'Kon cadeaubon niet ophalen.' });
+    }
+  });
+
+  server.get('/api/gift-cards/:code/pdf', async (request, reply) => {
+    try {
+      const params = request.params as { code: string };
+      const query = (request.query || {}) as { city?: string };
+      const code = (params.code || '').trim().toUpperCase();
+      if (!code) return reply.status(400).send({ error: 'Cadeauboncode ontbreekt.' });
+
+      const coupon = await CouponsRepository.getByCode(code);
+      if (!coupon || !coupon.isGiftCard) {
+        return reply.status(404).send({ error: 'Cadeaubon niet gevonden.' });
+      }
+
+      const pdfBytes = await generateGiftCardPdf({
+        code: coupon.code,
+        initialAmountCents: coupon.initialAmountCents ?? coupon.value,
+        remainingAmountCents: coupon.remainingAmountCents ?? coupon.value,
+        buyerName: coupon.buyerName,
+        recipientName: coupon.recipientName,
+        personalMessage: coupon.personalMessage,
+        validUntil: coupon.validUntil,
+        festivalId: query.city || coupon.city,
+        sourceOrderNumber: coupon.sourceOrderNumber,
+      });
+
+      reply.header('Content-Type', 'application/pdf');
+      reply.header('Content-Disposition', `inline; filename="Whisky-Festival-Cadeaubon-${coupon.code}.pdf"`);
+      reply.header('Cache-Control', 'no-store');
+      return reply.send(Buffer.from(pdfBytes));
+    } catch (err: any) {
+      server.log.error(err);
+      return reply.status(500).send({ error: 'Kon Cadeaubon-PDF niet genereren: ' + err.message });
+    }
+  });
+
+  server.get('/api/gift-cards/:code/transactions', async (request, reply) => {
+    try {
+      const params = request.params as { code: string };
+      const transactions = await CouponsRepository.getTransactions(params.code);
+      return reply.send({ success: true, transactions });
+    } catch (err: any) {
+      return reply.status(500).send({ error: err.message });
+    }
+  });
+
+  /**
+   * 1g. CUSTOMER PORTAL GIFT CARDS (authenticated with email + orderNumber OR gift card code proof)
+   * GET /api/customer/gift-cards?email=...&orderNumber=...&city=...
+   */
+  server.get('/api/customer/gift-cards', async (request, reply) => {
+    try {
+      const query = (request.query || {}) as {
+        email?: string;
+        orderNumber?: string;
+        order?: string;
+        city?: string;
+      };
+      const email = (query.email || '').trim().toLowerCase();
+      const rawProof = (query.orderNumber || query.order || '').trim().replace(/^#+/, '').toUpperCase();
+      const cityKey = (query.city || 'denhaag').toLowerCase().includes('amsterdam')
+        ? 'amsterdam'
+        : (query.city || '').toLowerCase().includes('gent')
+        ? 'gent'
+        : 'denhaag';
+
+      if (!email || !rawProof || rawProof.length < 4) {
+        return reply.status(403).send({ error: 'E-mailadres en ordernummer of cadeauboncode zijn verplicht.' });
+      }
+
+      const giftCards = await CouponsRepository.listGiftCardsForEmail(email);
+
+      let proofMatched = giftCards.some((gc) => {
+        const gcCode = (gc.code || '').replace(/^#+/, '').toUpperCase();
+        const gcOrder = (gc.sourceOrderNumber || '').replace(/^#+/, '').toUpperCase();
+        return gcCode === rawProof || (gcOrder && (gcOrder === rawProof || gcOrder.endsWith(rawProof)));
+      });
+
+      if (!proofMatched) {
+        // Also accept any paid ticket order belonging to this email (across all festivals)
+        const allUserOrders = await OrdersRepository.findOrdersByEmail(email);
+        proofMatched = allUserOrders.some((o) => {
+          if (o.status !== 'paid') return false;
+          const cleanNum = (o.orderNumber || '').replace(/^#+/, '').toUpperCase();
+          return cleanNum === rawProof || cleanNum.endsWith(rawProof);
+        });
+      }
+
+      if (!proofMatched) {
+        const directOrder = await OrdersRepository.findOrder(rawProof);
+        if (
+          directOrder &&
+          directOrder.status === 'paid' &&
+          (directOrder.customerEmail || '').trim().toLowerCase() === email
+        ) {
+          proofMatched = true;
+        }
+      }
+
+      if (!proofMatched) {
+        return reply.status(403).send({ error: 'Geen toegang tot cadeaubonnen voor deze combinatie.' });
+      }
+
+      return reply.send({
+        success: true,
+        giftCards: giftCards.map((gc) => {
+          const isBuyer = (gc.buyerEmail || '').toLowerCase() === email;
+          const isRecipient = (gc.recipientEmail || '').toLowerCase() === email;
+          const role = isBuyer && isRecipient ? 'both' : isRecipient ? 'recipient' : 'buyer';
+          return {
+            code: gc.code,
+            initialAmountCents: gc.initialAmountCents ?? gc.value,
+            remainingAmountCents: gc.remainingAmountCents ?? gc.value,
+            buyerName: gc.buyerName,
+            buyerEmail: gc.buyerEmail,
+            recipientName: gc.recipientName,
+            recipientEmail: gc.recipientEmail,
+            personalMessage: gc.personalMessage,
+            deliveryMode: gc.deliveryMode || 'self',
+            validUntil: gc.validUntil,
+            sourceOrderNumber: gc.sourceOrderNumber,
+            isActive: gc.isActive,
+            role,
+            pdfUrl: `/api/gift-cards/${encodeURIComponent(gc.code)}/pdf?city=${encodeURIComponent(cityKey)}`,
+          };
+        }),
+      });
+    } catch (err: any) {
+      server.log.error(err);
+      return reply.status(500).send({ error: 'Kon cadeaubonnen niet ophalen.' });
+    }
+  });
+
+  server.post('/api/gift-cards/manual', async (request, reply) => {
+    try {
+      const body = (request.body || {}) as any;
+      const amountEur = Number(body.amountEur ?? (Number(body.amountCents || 0) / 100));
+      const amountCents = Math.round(amountEur * 100);
+      if (!Number.isFinite(amountCents) || amountCents < 100 || amountCents > 250000) {
+        return reply.status(400).send({ error: 'Voer een geldig bedrag in (€ 1,00 t/m € 2.500,00).' });
+      }
+
+      const created = await CouponsRepository.createGiftCard({
+        amountCents,
+        city: body.city || 'Alle Festivals',
+        buyerName: String(body.buyerName || 'Whisky Festival Organisatie').trim(),
+        buyerEmail: body.buyerEmail ? String(body.buyerEmail).trim().toLowerCase() : undefined,
+        recipientName: body.recipientName ? String(body.recipientName).trim() : undefined,
+        recipientEmail: body.recipientEmail ? String(body.recipientEmail).trim().toLowerCase() : undefined,
+        personalMessage: body.personalMessage ? String(body.personalMessage).trim() : undefined,
+        deliveryMode: body.deliveryMode === 'recipient' && body.recipientEmail ? 'recipient' : 'self',
+        validUntil: body.validUntil || undefined,
+        code: body.code ? String(body.code).trim().toUpperCase() : undefined,
+        txType: 'manual',
+      });
+
+      let emailResult: { buyerSent: boolean; recipientSent: boolean; errors: string[] } | null = null;
+      if (body.sendEmailNow && (created.buyerEmail || created.recipientEmail)) {
+        emailResult = await GiftCardEmailService.sendGiftCardEmails(created, {
+          festivalId: body.festivalId || 'denhaag',
+        });
+      }
+
+      return reply.send({ success: true, coupon: created, emailResult });
+    } catch (err: any) {
+      server.log.error(err);
+      return reply.status(500).send({ error: err?.message || 'Kon cadeaubon niet aanmaken.' });
+    }
+  });
+
+  server.post('/api/gift-cards/:code/resend', async (request, reply) => {
+    try {
+      const params = request.params as { code: string };
+      const body = (request.body || {}) as { target?: 'auto' | 'buyer' | 'recipient'; festivalId?: string; overrideEmail?: string };
+      const coupon = await CouponsRepository.getByCode(params.code);
+      if (!coupon || !coupon.isGiftCard) {
+        return reply.status(404).send({ error: 'Cadeaubon niet gevonden.' });
+      }
+
+      const effectiveCoupon = { ...coupon };
+      if (body.overrideEmail && body.overrideEmail.includes('@')) {
+        if (body.target === 'recipient') {
+          effectiveCoupon.recipientEmail = body.overrideEmail.trim().toLowerCase();
+        } else {
+          effectiveCoupon.buyerEmail = body.overrideEmail.trim().toLowerCase();
+        }
+      }
+
+      const emailResult = await GiftCardEmailService.sendGiftCardEmails(effectiveCoupon, {
+        festivalId: body.festivalId || 'denhaag',
+        targetOverride: body.target || 'auto',
+      });
+
+      const ok = emailResult.buyerSent || emailResult.recipientSent;
+      return reply.status(ok ? 200 : 502).send({
+        success: ok,
+        ...emailResult,
+      });
+    } catch (err: any) {
+      server.log.error(err);
+      return reply.status(500).send({ error: err?.message || 'Kon cadeaubon-mail niet opnieuw versturen.' });
     }
   });
 
@@ -520,15 +962,35 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
       const festivalId = order?.festivalId || 'gent';
 
       const verification = await MollieService.verifyPayment(paymentId, festivalId);
-      if (!verification.isPaid) {
-        return reply.send({ status: 'not_paid', paymentId });
-      }
+      const mollieStatus = String(verification.status || '').toLowerCase();
+      const verifiedEnv: 'test' | 'live' = verification.environment || (paymentId.startsWith('tr_test_') ? 'test' : 'live');
+      const refundedCents = Number(verification.refundedCents || 0);
+      const chargebackCents = Number(verification.chargebackCents || 0);
+      const amountCentsVerified = Number(verification.amountCents || 0);
 
       // Resolve order number
       let orderNumber = verification.orderNumber || order?.orderNumber;
       if (!orderNumber && !order) {
         order = await OrdersRepository.findOrderByMollieId(paymentId);
         if (order) orderNumber = order.orderNumber;
+      }
+
+      // Handle canceled / expired / failed payment updates cleanly
+      if (!verification.isPaid) {
+        if (orderNumber && (mollieStatus === 'canceled' || mollieStatus === 'expired' || mollieStatus === 'failed')) {
+          const mappedStatus = mollieStatus === 'canceled' ? 'cancelled' : (mollieStatus as 'expired' | 'failed');
+          await OrdersRepository.syncPaymentRefundAndStatus(orderNumber, {
+            molliePaymentId: paymentId,
+            environment: verifiedEnv,
+            refundedCents,
+            chargebackCents,
+            mollieStatus,
+            nextPendingStatus: mappedStatus,
+          });
+          await ConscriboService.releaseClaimByOrderNumber(orderNumber).catch(() => {});
+          return reply.send({ status: mappedStatus, orderNumber, paymentId });
+        }
+        return reply.send({ status: mollieStatus || 'not_paid', paymentId });
       }
 
       if (!orderNumber) {
@@ -560,6 +1022,9 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
           subtotalCents: amountCents,
           discountCents: 0,
           totalCents: amountCents,
+          refundedCents,
+          chargebackCents,
+          environment: verifiedEnv,
           status: 'pending',
           molliePaymentId: paymentId,
           paymentMethod: verification.method || 'ideal',
@@ -576,15 +1041,48 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
         });
       }
 
+      const effectiveGross = amountCentsVerified || order?.totalCents || 0;
+      const isFullRefundOrCb = effectiveGross > 0 && refundedCents + chargebackCents >= effectiveGross;
+
+      // Full refund or chargeback webhook -> mark order refunded and invalidate tickets
+      if (isFullRefundOrCb) {
+        await OrdersRepository.syncPaymentRefundAndStatus(orderNumber, {
+          molliePaymentId: paymentId,
+          environment: verifiedEnv,
+          refundedCents,
+          chargebackCents,
+          mollieStatus,
+          forceFullRefundStatus: order?.status !== 'cancelled',
+        });
+        return reply.send({
+          success: true,
+          orderNumber,
+          status: order?.status === 'cancelled' ? 'cancelled' : 'refunded',
+          refundedCents,
+          chargebackCents,
+        });
+      }
+
       // Mark order paid and issue tickets with HMAC QR codes!
       const updatedOrder = await OrdersRepository.markOrderPaid(orderNumber, {
         paymentMethod: verification.method || 'ideal',
+      });
+
+      // Persist exact environment & any partial refund/chargeback amounts from Mollie
+      await OrdersRepository.syncPaymentRefundAndStatus(orderNumber, {
+        molliePaymentId: paymentId,
+        environment: verifiedEnv,
+        refundedCents,
+        chargebackCents,
+        mollieStatus,
       });
 
       return reply.send({
         success: true,
         orderNumber,
         status: updatedOrder?.status,
+        refundedCents,
+        chargebackCents,
         issuedTicketsCount: updatedOrder?.tickets.length || 0,
       });
     } catch (err: any) {
@@ -783,6 +1281,37 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
   server.get('/api/checkout/order/:orderNumber', async (request, reply) => {
     const params = request.params as { orderNumber: string };
     let order = await OrdersRepository.findOrder(params.orderNumber);
+
+    // Fast-path: if caller passes a WF-GIFT-... code directly (e.g. from /account login), resolve without slow Mollie scan
+    const fastCode = (params.orderNumber || '').replace(/^#+/, '').trim().toUpperCase();
+    if (!order && fastCode.startsWith('WF-GIFT-')) {
+      const gc = await CouponsRepository.getByCode(fastCode);
+      if (gc && gc.isGiftCard) {
+        return reply.send({
+          success: true,
+          isPaid: true,
+          isGiftCardCodeLogin: true,
+          order: {
+            orderNumber: gc.code,
+            customerName: gc.recipientName || gc.buyerName || 'Bezoeker',
+            customerEmail: gc.recipientEmail || gc.buyerEmail || '',
+            giftCardEmails: [gc.buyerEmail, gc.recipientEmail].filter(Boolean),
+            customerPhone: '',
+            totalCents: gc.initialAmountCents ?? gc.value,
+            discountCents: 0,
+            status: 'paid',
+            isPaid: true,
+            items: [],
+            tickets: [],
+            activeTickets: [],
+            cancelledTickets: [],
+            swappedTickets: [],
+            createdAt: gc.createdAt || new Date().toISOString(),
+          },
+          ticketsHtml: '',
+        });
+      }
+    }
 
     // If order not in memory (e.g. Vercel cold start), reconstruct from Mollie API
     if (!order) {
@@ -1167,6 +1696,18 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
           if (!effectiveOrders.some((o) => o.orderNumber === directOrder.orderNumber)) {
             effectiveOrders.unshift(directOrder);
           }
+        }
+      }
+
+      if (!proofMatched) {
+        const userGiftCards = await CouponsRepository.listGiftCardsForEmail(email);
+        const gcMatched = userGiftCards.some((gc) => {
+          const gcCode = (gc.code || '').replace(/^#+/, '').toUpperCase();
+          const gcOrder = (gc.sourceOrderNumber || '').replace(/^#+/, '').toUpperCase();
+          return gcCode === rawProofOrder || (gcOrder && (gcOrder === rawProofOrder || gcOrder.endsWith(rawProofOrder)));
+        });
+        if (gcMatched) {
+          proofMatched = true;
         }
       }
 
@@ -1827,14 +2368,15 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
      swapReason?: string;
      dateStr?: string;
      timeStr?: string;
+     ticketTypeId?: string;
    }
 
-   const getSyncedOrders = async (query: { city?: string; festivalId?: string; env?: string }) => {
+   const getSyncedOrders = async (query: { city?: string; festivalId?: string; env?: string; syncMollie?: string }) => {
      await Promise.race([
        ConscriboService.syncClaimsFromDb().catch(() => {}),
        new Promise((resolve) => setTimeout(resolve, 1500)),
      ]);
-     const allOrders = (await OrdersRepository.listOrdersAsync()) || OrdersRepository.listOrders() || [];
+     const allOrders = await OrdersRepository.listOrdersAsync();
      
      const formattedOrders = allOrders.map((o) => {
        const city = o.festivalId || 'gent';
@@ -1855,9 +2397,10 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
          status: t.status,
          replacedBy: t.swappedToTicketCode ? t.swappedToTicketCode.replace(/^#+/, '') : (t as any).replacedBy ? String((t as any).replacedBy).replace(/^#+/, '') : undefined,
          swappedToTicketCode: t.swappedToTicketCode,
-          swapReason: (t as any).swapReason,
+         swapReason: (t as any).swapReason,
          dateStr: t.dateStr,
          timeStr: t.timeStr,
+         ticketTypeId: t.ticketTypeId,
        })) : [];
 
        // Check if tickets is empty OR was mashed into 1 single ticket despite multiple items
@@ -1885,6 +2428,7 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
                  status: fallbackTicketStatus,
                  dateStr: it.date,
                  timeStr: it.time || it.timeslot,
+                 ticketTypeId: it.ticketTypeId,
                });
                ticketIdx++;
              }
@@ -1909,6 +2453,11 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
 
        const iwsClaim = ConscriboService.getClaimByOrderNumberSync(o.orderNumber);
 
+       const refundedCents = Number(o.refundedCents || 0);
+       const chargebackCents = Number(o.chargebackCents || 0);
+       const grossCents = Number(o.totalCents || 0);
+       const netCents = Math.max(0, grossCents - refundedCents - chargebackCents);
+
        return {
          id: o.id || o.orderNumber,
          orderNumber: o.orderNumber,
@@ -1918,24 +2467,30 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
          city: city as 'denhaag' | 'amsterdam' | 'gent',
          cityName,
          itemsSummary: summary,
-         subtotalCents: o.subtotalCents || o.totalCents || 0,
+         subtotalCents: o.subtotalCents || grossCents,
          discountCents: o.discountCents || iwsClaim?.discountCents || 0,
          iwsLidnummer: iwsClaim?.lidnummer || undefined,
-         totalCents: o.totalCents || 0,
+         totalCents: grossCents,
+         refundedCents,
+         chargebackCents,
+         netCents,
          status: o.status || 'pending',
          createdAt: o.createdAt || new Date().toISOString(),
-         environment: (o as any).environment || (o.status === 'paid' || String(o.orderNumber || '').includes('-COMP-') ? 'live' : 'test'),
+         environment: o.environment || (String(o.molliePaymentId || '').startsWith('tr_test_') ? 'test' : 'live'),
          tickets,
          items: o.items || [],
        };
      });
 
-     // Live Sync with Mollie API: Fetch payments across all festival organizations or specified city/environment
-     try {
+     // Supabase is the deterministic Single Source of Truth for live orders (<300ms, zero refresh fluctuations).
+     // Only perform a fast 1-page Mollie sync when explicitly requested (?syncMollie=1) or in Mollie test sandbox mode.
+     const shouldSyncMollie = query.syncMollie === '1' || query.syncMollie === 'true' || query.env === 'test';
+     if (shouldSyncMollie) try {
        const rawCity = (query.festivalId || query.city || '').toLowerCase();
        const targetFest = rawCity === 'denhaag' || rawCity === 'gent' || rawCity === 'amsterdam' ? rawCity : 'all';
        const targetMode = query.env === 'live' ? 'live' : query.env === 'test' ? 'test' : (targetFest === 'all' ? undefined : MollieService.getActiveMode(targetFest));
-       const molliePayments = await MollieService.listRecentPayments(2500, targetFest, targetMode);
+       const mollieLimit = query.env === 'test' ? 100 : 250;
+       const molliePayments = await MollieService.listRecentPayments(mollieLimit, targetFest, targetMode);
        
        for (const p of molliePayments) {
          // EXCLUSIVELY include orders placed via Whiskytix (the new festival website).
@@ -2082,6 +2637,8 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
              const metaDiscountCents = Number(p.metadata?.discountCents) || iwsClaimForMollie?.discountCents || 0;
 
              if (!existing) {
+               const pRfCents = Number(p.refundedCents || 0);
+               const pCbCents = Number(p.chargebackCents || 0);
                formattedOrders.unshift({
                id: p.id,
                orderNumber: metaOrderNumber,
@@ -2095,6 +2652,9 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
                discountCents: metaDiscountCents,
                iwsLidnummer: iwsClaimForMollie?.lidnummer || undefined,
                totalCents: amountCents,
+               refundedCents: pRfCents,
+               chargebackCents: pCbCents,
+               netCents: Math.max(0, amountCents - pRfCents - pCbCents),
                status: isOrderCancelled ? 'cancelled' : p.status === 'paid' ? 'paid' : p.status === 'canceled' ? 'cancelled' : (p.status as any),
                createdAt: p.paidAt || p.createdAt || new Date().toISOString(),
                environment: p.environment || targetMode,
@@ -2332,9 +2892,10 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
 
    const handleGetOrders = async (request: any, reply: any) => {
      try {
-       const query = (request.query || {}) as { city?: string; festivalId?: string; env?: string };
+       const query = (request.query || {}) as { city?: string; festivalId?: string; env?: string; syncMollie?: string };
        const results = await getSyncedOrders(query);
 
+       reply.header('Cache-Control', 'no-store, no-cache, must-revalidate');
        return reply.send({
          success: true,
          orders: results,
@@ -2342,12 +2903,42 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
        });
      } catch (err: any) {
        server.log.error(err);
-       return reply.status(500).send({ success: false, error: err.message, stack: err.stack });
+       const isDbDown = /database|connect|timeout|ECONN|pool/i.test(String(err?.message || ''));
+       return reply.status(isDbDown ? 503 : 500).send({
+         success: false,
+         error: isDbDown
+           ? 'Database tijdelijk niet bereikbaar. Ververs de pagina over enkele seconden opnieuw.'
+           : err.message,
+       });
      }
    };
 
    server.get('/api/orders', handleGetOrders);
    server.get('/api/admin/orders', handleGetOrders);
+
+   // Explicit Mollie <-> Supabase live parity reconciliation (writes missing/refunded/expired deltas directly to Supabase)
+   server.post('/api/admin/sync-mollie', async (request, reply) => {
+     try {
+       const body = (request.body || {}) as { city?: string; env?: string; limit?: number };
+       const cityParam = (body.city || 'all').toLowerCase();
+       const targetCity: 'all' | 'denhaag' | 'amsterdam' | 'gent' =
+         cityParam === 'denhaag' || cityParam === 'amsterdam' || cityParam === 'gent' ? cityParam : 'all';
+
+       const reconcile = await reconcileMollieWithSupabase({
+         limitPerAccount: Math.min(1000, Math.max(50, Number(body.limit) || 250)),
+         festivalId: targetCity,
+       });
+
+       const results = await getSyncedOrders({
+         city: body.city,
+         env: body.env || 'live',
+       });
+       return reply.send({ success: true, count: results.length, reconcile });
+     } catch (err: any) {
+       server.log.error(err);
+       return reply.status(500).send({ success: false, error: err?.message || 'Mollie sync mislukt' });
+     }
+   });
 
    // GET /api/admin/mollie/status
    server.get('/api/admin/mollie/status', async (request, reply) => {
@@ -2497,7 +3088,10 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
            for (const o of curFiltered) {
              if ((o.createdAt || '').slice(0, 10) === curDayStr) {
                cumCurOrders += 1;
-               cumCurRev += (o.totalCents || 0) / 100;
+               const orderNetCents = typeof o.netCents === 'number'
+                 ? o.netCents
+                 : Math.max(0, (o.totalCents || 0) - (o.refundedCents || 0) - (o.chargebackCents || 0));
+               cumCurRev += orderNetCents / 100;
              }
            }
            for (const p of prevFiltered) {
@@ -2863,6 +3457,7 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
          customerPhone?: string;
          city?: 'gent' | 'denhaag' | 'amsterdam';
          sessionTitle?: string;
+         ticketTypeId?: string;
          quantity?: number;
          reason?: string;
          notes?: string;
@@ -2891,6 +3486,7 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
          customerPhone: body.customerPhone?.trim(),
          city: body.city || 'gent',
          sessionTitle: body.sessionTitle.trim(),
+         ticketTypeId: body.ticketTypeId?.trim(),
          quantity: body.quantity || 1,
          reason: body.reason || 'VIP / Gast',
          notes: body.notes,

@@ -72,13 +72,13 @@ const FESTIVAL_THEMES: Record<string, FestivalTheme> = {
     transit: 'Tram 1 of 4: halte Gravensteen (1 min. lopen)',
     parking: 'Parking Vrijdagmarkt of Sint-Michiels (5-7 min.)',
     established: 'EST. 2004',
-    edition: '25e Editie',
+    edition: '26e Editie',
     email: 'info@whiskyfestival.be',
     watermark: 'GWF',
-    datesShort: '2, 3 en 4 Oktober 2026',
+    datesShort: '1 en 2 Oktober 2027',
     defaultMonth: 'OKT',
-    defaultDay: '02',
-    year: '2026',
+    defaultDay: '01',
+    year: '2027',
     pillLocation: 'DE OUDE VISMIJN  \u2022  GENT',
     colors: {
       primary: '#1E3A8A',        // Gent Royal Blue (--whisky-gold-dark)
@@ -214,7 +214,7 @@ export function parseTicketDateTime(
   let dayName = '';
   let day = '';
   let month = '';
-  let year = cityKey === 'denhaag' || cityKey === 'amsterdam' ? '2027' : '2026';
+  let year = '2027';
   let timeStr = (rawTimeStr || '').trim().replace(/–/g, '-');
 
   // 1. If explicit dateStr is provided, parse it
@@ -264,13 +264,13 @@ export function parseTicketDateTime(
   // 2. City specific fallbacks ONLY when day, month, dayName or timeStr are not provided
   if (cityKey === 'gent') {
     month = month || 'OKT';
-    year = year || '2026';
+    year = year || '2027';
 
     if (!dayName) {
       if (titleLower.includes('vrijdag')) dayName = 'VRIJDAG';
       else if (titleLower.includes('zaterdag')) dayName = 'ZATERDAG';
       else if (titleLower.includes('zondag')) dayName = 'ZONDAG';
-      else if (titleLower.includes('botteling')) dayName = 'VR - ZO';
+      else if (titleLower.includes('botteling')) dayName = 'VR - ZA';
       else if (titleLower.includes('jura') || titleLower.includes('laphroaig') || titleLower.includes('belgian owl') || titleLower.includes('suntory')) {
         dayName = 'ZONDAG';
       } else if (titleLower.includes('rondleiding') || titleLower.includes('dada')) {
@@ -281,11 +281,11 @@ export function parseTicketDateTime(
     }
 
     if (!day) {
-      if (dayName === 'VR - ZO') day = '2-4';
-      else if (dayName === 'VRIJDAG') day = '02';
-      else if (dayName === 'ZATERDAG') day = '03';
-      else if (dayName === 'ZONDAG') day = '04';
-      else day = '02';
+      if (dayName === 'VR - ZA' || dayName === 'VR - ZO') day = '1-2';
+      else if (dayName === 'VRIJDAG') day = '01';
+      else if (dayName === 'ZATERDAG') day = '02';
+      else if (dayName === 'ZONDAG') day = '03';
+      else day = '01';
     }
 
     if (!timeStr) {
@@ -341,8 +341,8 @@ export function parseTicketDateTime(
 
   // Fallback defaults
   dayName = dayName || 'VRIJDAG';
-  day = day || (cityKey === 'denhaag' ? '12' : '02');
-  month = month || (cityKey === 'denhaag' ? 'NOV' : 'OKT');
+  day = day || (cityKey === 'denhaag' ? '12' : cityKey === 'amsterdam' ? '16' : '01');
+  month = month || (cityKey === 'denhaag' ? 'NOV' : cityKey === 'amsterdam' ? 'JAN' : 'OKT');
   if (!timeStr) timeStr = '13:00 - 17:00 UUR';
   const upperTime = timeStr.toUpperCase();
   if (timeStr.toLowerCase().endsWith(' uur')) {
@@ -706,10 +706,10 @@ export async function generateTicketPdf(options: TicketPdfOptions): Promise<Uint
   // Left: Official Circular Full-Color Logo with Overlap Effect (Den Haag tactile badge / website style)
   let textStartX = headerX + 16;
   if (logoImage) {
-    const logoDisplayH = 68;
+    const logoDisplayH = 62;
     const logoDisplayW = (logoImage.width / logoImage.height) * logoDisplayH;
     const logoX = headerX + 12;
-    const logoY = headerY - 8; // Hangs 8pt below banner bottom edge, overlaps tactile border
+    const logoY = headerY - 6; // Subtle bottom overlap without clipping the top border
     page.drawImage(logoImage, {
       x: logoX,
       y: logoY,

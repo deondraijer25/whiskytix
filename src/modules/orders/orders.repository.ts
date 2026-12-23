@@ -9,6 +9,18 @@ import { GhlSyncService } from '../ghl/ghl.sync.service.js';
 import { MollieService } from '../payments/mollie.service.js';
 import { ConscriboService } from '../conscribo/conscribo.service.js';
 
+export interface GiftCardOrderMeta {
+  deliveryMode: 'self' | 'recipient';
+  buyerName: string;
+  buyerEmail: string;
+  recipientName?: string;
+  recipientEmail?: string;
+  personalMessage?: string;
+  amountCents: number;
+  validUntil?: string;
+  issuedCode?: string;
+}
+
 export interface StoredOrderItem {
   id: string;
   orderId: string;
@@ -22,11 +34,13 @@ export interface StoredOrderItem {
   date?: string;
   time?: string;
   metadata?: string;
+  giftCard?: GiftCardOrderMeta;
 }
 
 export interface StoredIssuedTicket {
   id: string;
   orderId: string;
+  ticketTypeId?: string;
   ticketCode: string;
   qrPayload: string;
   qrPayloadHash: string;
@@ -59,12 +73,18 @@ export interface StoredOrder {
   subtotalCents: number;
   discountCents: number;
   totalCents: number;
+  refundedCents?: number;
+  chargebackCents?: number;
+  discountCodeId?: string | null;
+  promoCode?: string;
+  promoDiscountCents?: number;
   status: 'pending' | 'paid' | 'expired' | 'failed' | 'refunded' | 'cancelled';
   molliePaymentId?: string | null;
   paymentMethod?: string | null;
   createdAt: string;
   paidAt?: string | null;
   expiresAt: string;
+  lastMollieSyncAt?: string | null;
   shippingAddress?: {
     street: string;
     zip: string;
@@ -484,6 +504,9 @@ export class OrdersRepository {
         }));
 
     for (const item of items) {
+      if (String((item as any).category || '').toLowerCase() === 'giftcard') {
+        continue;
+      }
       const qty = Number(item.quantity || (item as any).qty || 1);
       let sessionTitle = item.title || 'ENTREE SESSIE';
       if (/^[a-f0-9]{24}$/i.test(sessionTitle) || sessionTitle === (item as any).ticketTypeId) {
@@ -592,6 +615,12 @@ export class OrdersRepository {
           subtotalCents: fullOrder.subtotalCents,
           discountCents: fullOrder.discountCents,
           totalCents: fullOrder.totalCents,
+          refundedCents: fullOrder.refundedCents || 0,
+          chargebackCents: fullOrder.chargebackCents || 0,
+          environment: fullOrder.environment || (fullOrder.molliePaymentId?.startsWith('tr_test_') ? 'test' : 'live'),
+          discountCodeId: fullOrder.discountCodeId && /^[0-9a-f-]{36}$/i.test(fullOrder.discountCodeId)
+            ? fullOrder.discountCodeId
+            : null,
           status: fullOrder.status,
           molliePaymentId: fullOrder.molliePaymentId || null,
           paymentMethod: fullOrder.paymentMethod || null,
@@ -625,6 +654,9 @@ export class OrdersRepository {
               date: item.date || '',
               time: item.time || item.timeslot || '',
               portalBaseUrl: fullOrder.portalBaseUrl || '',
+              promoCode: fullOrder.promoCode || '',
+              promoDiscountCents: fullOrder.promoDiscountCents || 0,
+              ...(item.giftCard ? { giftCard: item.giftCard } : {}),
             }),
           });
         }
@@ -679,6 +711,8 @@ export class OrdersRepository {
           const ttMap = new Map(ttRows.map((tt) => [tt.id, tt]));
 
           let hydratedPortalBaseUrl: string | undefined = undefined;
+          let hydratedPromoCode: string | undefined = undefined;
+          let hydratedPromoDiscountCents: number | undefined = undefined;
           const hydratedItems = items.map((i) => {
             let title = '';
             let category = 'entree';
@@ -686,6 +720,7 @@ export class OrdersRepository {
             let delivery = '';
             let date = '';
             let time = '';
+            let giftCard: GiftCardOrderMeta | undefined = undefined;
             if (i.metadata) {
               try {
                 const meta = typeof i.metadata === 'string' ? JSON.parse(i.metadata) : i.metadata;
@@ -695,8 +730,15 @@ export class OrdersRepository {
                 if (meta.delivery) delivery = meta.delivery;
                 if (meta.date) date = meta.date;
                 if (meta.time) time = meta.time;
+                if (meta.giftCard) giftCard = meta.giftCard;
                 if (meta.portalBaseUrl && !hydratedPortalBaseUrl) {
                   hydratedPortalBaseUrl = String(meta.portalBaseUrl);
+                }
+                if (meta.promoCode && !hydratedPromoCode) {
+                  hydratedPromoCode = String(meta.promoCode);
+                }
+                if (meta.promoDiscountCents && !hydratedPromoDiscountCents) {
+                  hydratedPromoDiscountCents = Number(meta.promoDiscountCents) || 0;
                 }
               } catch {}
             }
@@ -718,6 +760,7 @@ export class OrdersRepository {
               time,
               quantity: i.quantity,
               unitPriceCents: i.unitPriceCents,
+              ...(giftCard ? { giftCard } : {}),
             };
           });
 
@@ -793,6 +836,9 @@ export class OrdersRepository {
             };
           });
 
+          const isTestRow =
+            row.environment === 'test' ||
+            Boolean(row.molliePaymentId && String(row.molliePaymentId).startsWith('tr_test_'));
           const hydratedOrder: StoredOrder = {
             id: row.id,
             orderNumber: row.orderNumber,
@@ -804,6 +850,12 @@ export class OrdersRepository {
             subtotalCents: row.subtotalCents,
             discountCents: row.discountCents,
             totalCents: row.totalCents,
+            refundedCents: row.refundedCents || 0,
+            chargebackCents: row.chargebackCents || 0,
+            environment: isTestRow ? 'test' : 'live',
+            discountCodeId: row.discountCodeId || null,
+            promoCode: hydratedPromoCode,
+            promoDiscountCents: hydratedPromoDiscountCents,
             status: row.status as any,
             molliePaymentId: row.molliePaymentId,
             paymentMethod: row.paymentMethod,
@@ -812,6 +864,7 @@ export class OrdersRepository {
             createdAt: row.createdAt.toISOString(),
             paidAt: row.paidAt ? row.paidAt.toISOString() : null,
             expiresAt: row.expiresAt.toISOString(),
+            lastMollieSyncAt: row.lastMollieSyncAt ? row.lastMollieSyncAt.toISOString() : null,
             items: hydratedItems,
             tickets: hydratedTickets,
           };
@@ -963,13 +1016,20 @@ export class OrdersRepository {
   /**
    * Update order with Mollie payment ID in memory and database
    */
-  static async updateMolliePaymentId(orderNumber: string, molliePaymentId: string): Promise<void> {
+  static async updateMolliePaymentId(
+    orderNumber: string,
+    molliePaymentId: string,
+    environment?: 'test' | 'live'
+  ): Promise<void> {
     const normalized = orderNumber.replace(/^#/, '');
     const fullOrderNumber = orderNumber.startsWith('#') ? orderNumber : `#${orderNumber}`;
+    const resolvedEnv: 'test' | 'live' =
+      environment || (molliePaymentId.startsWith('tr_test_') ? 'test' : 'live');
     
     const existing = memoryOrders.get(orderNumber) || memoryOrders.get(normalized) || memoryOrders.get(fullOrderNumber);
     if (existing) {
       existing.molliePaymentId = molliePaymentId;
+      existing.environment = resolvedEnv;
       memoryOrders.set(existing.orderNumber, existing);
       memoryOrders.set(existing.id, existing);
       saveLocalStore();
@@ -980,12 +1040,125 @@ export class OrdersRepository {
       if (dbStatus.ok) {
         await db
           .update(schema.orders)
-          .set({ molliePaymentId })
+          .set({ molliePaymentId, environment: resolvedEnv })
           .where(eq(schema.orders.orderNumber, fullOrderNumber));
       }
     } catch (err: any) {
       console.warn('DB update molliePaymentId failed:', err.message);
     }
+  }
+
+  /**
+   * Synchronize Mollie refund / chargeback / status updates into Supabase and memory cache
+   */
+  static async syncPaymentRefundAndStatus(
+    orderNumber: string,
+    payload: {
+      molliePaymentId?: string;
+      environment?: 'test' | 'live';
+      refundedCents?: number;
+      chargebackCents?: number;
+      mollieStatus?: string;
+      forceFullRefundStatus?: boolean;
+      nextPendingStatus?: 'cancelled' | 'expired' | 'failed';
+    }
+  ): Promise<StoredOrder | null> {
+    const fullOrderNumber = orderNumber.startsWith('#') ? orderNumber : `#${orderNumber}`;
+    const cleanNum = fullOrderNumber.replace(/^#+/, '');
+    const existing = memoryOrders.get(fullOrderNumber) || memoryOrders.get(cleanNum);
+
+    const refundedCents = Math.max(0, Number(payload.refundedCents) || 0);
+    const chargebackCents = Math.max(0, Number(payload.chargebackCents) || 0);
+    const now = new Date();
+
+    if (existing) {
+      existing.refundedCents = refundedCents;
+      existing.chargebackCents = chargebackCents;
+      if (payload.environment) existing.environment = payload.environment;
+      if (payload.molliePaymentId) existing.molliePaymentId = payload.molliePaymentId;
+      existing.lastMollieSyncAt = now.toISOString();
+
+      const isFullRefund =
+        payload.forceFullRefundStatus ||
+        (existing.totalCents > 0 && refundedCents + chargebackCents >= existing.totalCents);
+
+      if (isFullRefund && existing.status === 'paid') {
+        existing.status = 'refunded';
+        if (Array.isArray(existing.tickets)) {
+          existing.tickets.forEach((t) => {
+            t.status = 'cancelled';
+            t.swapReason = t.swapReason || 'Volledig terugbetaald via Mollie';
+          });
+        }
+      } else if (payload.nextPendingStatus && existing.status === 'pending') {
+        existing.status = payload.nextPendingStatus;
+        if (Array.isArray(existing.tickets)) {
+          existing.tickets.forEach((t) => { t.status = 'cancelled'; });
+        }
+      }
+      memoryOrders.set(existing.orderNumber, existing);
+      memoryOrders.set(existing.id, existing);
+      saveLocalStore();
+    }
+
+    try {
+      const dbStatus = await checkDbConnection();
+      if (dbStatus.ok) {
+        const rows = await db
+          .select()
+          .from(schema.orders)
+          .where(eq(schema.orders.orderNumber, fullOrderNumber));
+        if (rows.length > 0) {
+          const row = rows[0];
+          const isFullRefund =
+            payload.forceFullRefundStatus ||
+            (row.totalCents > 0 && refundedCents + chargebackCents >= row.totalCents);
+
+          let nextStatus = row.status;
+          if (isFullRefund && row.status === 'paid') {
+            nextStatus = 'refunded';
+          } else if (payload.nextPendingStatus && row.status === 'pending') {
+            nextStatus = payload.nextPendingStatus;
+          }
+
+          await db
+            .update(schema.orders)
+            .set({
+              refundedCents,
+              chargebackCents,
+              status: nextStatus,
+              environment: payload.environment || row.environment || 'live',
+              molliePaymentId: payload.molliePaymentId || row.molliePaymentId,
+              lastMollieSyncAt: now,
+            })
+            .where(eq(schema.orders.id, row.id));
+
+          if (nextStatus === 'refunded' || nextStatus === 'cancelled' || nextStatus === 'expired' || nextStatus === 'failed') {
+            await db
+              .update(schema.issuedTickets)
+              .set({
+                status: 'cancelled',
+                swapReason: nextStatus === 'refunded' ? 'Volledig terugbetaald via Mollie' : 'Bestelling geannuleerd / vervallen',
+              })
+              .where(
+                and(
+                  eq(schema.issuedTickets.orderId, row.id),
+                  inArray(schema.issuedTickets.status, ['valid', 'checked_in'])
+                )
+              );
+          }
+        }
+      }
+    } catch (err: any) {
+      console.warn('[OrdersRepository] syncPaymentRefundAndStatus DB error:', err.message);
+    }
+
+    this.lastFullDbHydrateAt = 0;
+    return existing || null;
+  }
+
+  static invalidateCache(): void {
+    this.lastFullDbHydrateAt = 0;
   }
 
   /**
@@ -1079,14 +1252,21 @@ export class OrdersRepository {
       const order = await this.findOrder(orderNumber);
       if (!order) return null;
 
-      // Als de order al betaald is, al tickets heeft én al naar het CRM is gesynchroniseerd -> direct klaar!
+      const isGiftCardOnlyOrder =
+        order.items.length > 0 &&
+        order.items.every((it) => String(it.category || '').toLowerCase() === 'giftcard');
+
+      // Als de order al betaald is, al tickets/cadeaubon heeft én al naar het CRM is gesynchroniseerd -> direct klaar!
       const alreadyFullyPaidAndSynced =
-        order.status === 'paid' && order.tickets.length > 0 && order.ghlSynced === true;
+        order.status === 'paid' &&
+        (order.tickets.length > 0 || isGiftCardOnlyOrder) &&
+        order.ghlSynced === true;
       if (alreadyFullyPaidAndSynced) {
         return order;
       }
 
-      const wasAlreadyPaidWithTickets = order.status === 'paid' && order.tickets.length > 0;
+      const wasAlreadyPaidWithTickets =
+        order.status === 'paid' && (order.tickets.length > 0 || isGiftCardOnlyOrder);
       order.status = 'paid';
       if (!order.paidAt) {
         order.paidAt = new Date().toISOString();
@@ -1095,13 +1275,16 @@ export class OrdersRepository {
         order.paymentMethod = paymentDetails.paymentMethod;
       }
 
-      // Generate individual tickets if not yet issued
+      // Generate individual tickets if not yet issued (skip giftcard items — they receive a Gift Card code + PDF instead)
       const dbTicketsToInsert: Array<typeof schema.issuedTickets.$inferInsert> = [];
-      if (order.tickets.length === 0) {
+      if (order.tickets.length === 0 && !isGiftCardOnlyOrder) {
         let ticketCounter = 1;
         const cleanOrderNumber = order.orderNumber.replace('#', '');
 
         for (const item of order.items) {
+          if (String(item.category || '').toLowerCase() === 'giftcard') {
+            continue;
+          }
           for (let q = 0; q < item.quantity; q++) {
             const ticketCode = `#${cleanOrderNumber}-${ticketCounter}`;
             ticketCounter++;
@@ -1154,6 +1337,7 @@ export class OrdersRepository {
             const ticket: StoredIssuedTicket = {
               id: crypto.randomUUID(),
               orderId: order.id,
+              ticketTypeId: item.ticketTypeId,
               ticketCode,
               qrPayload,
               qrPayloadHash: signature,
@@ -1253,6 +1437,94 @@ export class OrdersRepository {
       // Sync confirmed paid IWS claim to Conscribo iwf_2027 ONLY after payment succeeds
       if (!isHistoricalOrder) {
         await ConscriboService.syncPaidClaimByOrderNumber(order.orderNumber).catch(() => {});
+      }
+
+      // Record promo coupon / gift card redemption ONLY once payment is confirmed (never on pending create-order)
+      if (!isHistoricalOrder && wonPaidTransition) {
+        const promoCents = Number(order.promoDiscountCents) || 0;
+        const promoCodeToRecord = order.promoCode ? String(order.promoCode).trim().toUpperCase() : '';
+        if (promoCodeToRecord && promoCents > 0) {
+          try {
+            const { CouponsRepository } = await import('../coupons/coupons.repository.js');
+            await CouponsRepository.recordRedemption(promoCodeToRecord, promoCents, {
+              orderNumber: order.orderNumber,
+              festivalId: order.festivalId,
+            });
+          } catch (couponErr: any) {
+            console.warn('[Coupons] Kon kortingscode-gebruik niet bijwerken na betaling:', couponErr?.message || couponErr);
+          }
+        }
+      }
+
+      // Gift Card Issuance & Dedicated Transactional Email Flow (never triggers regular ticket email workflow)
+      if (isGiftCardOnlyOrder && !isHistoricalOrder) {
+        try {
+          const { CouponsRepository } = await import('../coupons/coupons.repository.js');
+          const { GiftCardEmailService } = await import('../ghl/giftcard-email.service.js');
+          const gcItem = order.items.find((it) => String(it.category || '').toLowerCase() === 'giftcard');
+          const gcMeta = gcItem?.giftCard;
+          const amountCents = gcMeta?.amountCents || gcItem?.unitPriceCents || order.totalCents;
+
+          const issuedGiftCard = await CouponsRepository.createGiftCard({
+            amountCents,
+            city: 'Alle Festivals',
+            buyerName: gcMeta?.buyerName || order.customerName,
+            buyerEmail: gcMeta?.buyerEmail || order.customerEmail,
+            recipientName: gcMeta?.recipientName,
+            recipientEmail: gcMeta?.recipientEmail,
+            personalMessage: gcMeta?.personalMessage,
+            deliveryMode: gcMeta?.deliveryMode || 'self',
+            sourceOrderNumber: order.orderNumber,
+            validUntil: gcMeta?.validUntil,
+            txType: 'issued',
+          });
+
+          if (gcItem) {
+            gcItem.giftCard = {
+              deliveryMode: issuedGiftCard.deliveryMode || 'self',
+              buyerName: issuedGiftCard.buyerName || order.customerName,
+              buyerEmail: issuedGiftCard.buyerEmail || order.customerEmail,
+              recipientName: issuedGiftCard.recipientName,
+              recipientEmail: issuedGiftCard.recipientEmail,
+              personalMessage: issuedGiftCard.personalMessage,
+              amountCents: issuedGiftCard.initialAmountCents || amountCents,
+              validUntil: issuedGiftCard.validUntil,
+              issuedCode: issuedGiftCard.code,
+            };
+          }
+
+          if (!order.ghlSynced && (wonPaidTransition || !order.ghlContactId)) {
+            const emailRes = await Promise.race([
+              GiftCardEmailService.sendGiftCardEmails(issuedGiftCard, {
+                festivalId: order.festivalId,
+              }),
+              new Promise<{ buyerSent: boolean; recipientSent: boolean; errors: string[] }>((resolve) =>
+                setTimeout(() => resolve({ buyerSent: false, recipientSent: false, errors: ['timeout'] }), 8500)
+              ),
+            ]);
+            const sentAny = emailRes.buyerSent || emailRes.recipientSent;
+            order.ghlSynced = sentAny;
+            if (sentAny) {
+              order.ghlContactId = `giftcard:${issuedGiftCard.code}`;
+              order.ghlSyncedAt = new Date().toISOString();
+              try {
+                const dbStatus = await checkDbConnection();
+                if (dbStatus.ok) {
+                  await db
+                    .update(schema.orders)
+                    .set({ ghlContactId: order.ghlContactId })
+                    .where(eq(schema.orders.orderNumber, order.orderNumber));
+                }
+              } catch {}
+            }
+          }
+          memoryOrders.set(order.orderNumber, order);
+          memoryOrders.set(order.id, order);
+          saveLocalStore();
+        } catch (gcErr: any) {
+          console.error('[GiftCard] Fout bij uitgeven/mailen cadeaubon:', gcErr?.message || gcErr);
+        }
+        return order;
       }
 
       // Serverless-Safe AWAIT op de gedoseerde CRM-sync zodat Vercel het proces nooit halverwege bevriest!
@@ -1765,12 +2037,16 @@ export class OrdersRepository {
     try {
       const dbStatus = await checkDbConnection();
       if (dbStatus.ok) {
-        await db.update(schema.orders)
+        const updatedRows = await db.update(schema.orders)
           .set({ status: 'cancelled' })
-          .where(eq(schema.orders.orderNumber, order.orderNumber));
-        await db.update(schema.issuedTickets)
-          .set({ status: 'cancelled', swapReason: reason })
-          .where(eq(schema.issuedTickets.orderId, order.id));
+          .where(eq(schema.orders.orderNumber, order.orderNumber))
+          .returning({ id: schema.orders.id });
+        const dbOrderId = updatedRows[0]?.id || (/^[0-9a-f-]{36}$/i.test(order.id) ? order.id : null);
+        if (dbOrderId) {
+          await db.update(schema.issuedTickets)
+            .set({ status: 'cancelled', swapReason: reason })
+            .where(eq(schema.issuedTickets.orderId, dbOrderId));
+        }
       }
     } catch (e: any) {
       console.warn('Could not update cancelled order in DB:', e.message);
@@ -1926,6 +2202,7 @@ export class OrdersRepository {
     customerPhone?: string;
     city: 'gent' | 'denhaag' | 'amsterdam';
     sessionTitle: string;
+    ticketTypeId?: string;
     quantity: number;
     reason: string;
     notes?: string;
@@ -1967,7 +2244,7 @@ export class OrdersRepository {
     const orderItem: StoredOrderItem = {
       id: crypto.randomUUID(),
       orderId,
-      ticketTypeId: `comp-${city}-${Date.now()}`,
+      ticketTypeId: params.ticketTypeId?.trim() || `comp-${city}-${Date.now()}`,
       title: params.sessionTitle,
       quantity: qty,
       unitPriceCents: 0,
@@ -1998,6 +2275,7 @@ export class OrdersRepository {
       tickets.push({
         id: crypto.randomUUID(),
         orderId,
+        ticketTypeId: orderItem.ticketTypeId,
         ticketCode,
         qrPayload,
         qrPayloadHash: signature,
@@ -2301,167 +2579,246 @@ export class OrdersRepository {
   }
 
   /**
-   * List all stored orders asynchronously with database fallback for cold starts
+   * List all stored orders asynchronously with Supabase as deterministic Single Source of Truth.
+   * Uses in-flight promise deduplication so concurrent dashboard/chart requests share 1 DB roundtrip,
+   * syncs status changes (including cancelled/refunded) into memoryOrders, and throws on cold-start
+   * DB outage instead of silently serving partial totals.
    */
   private static lastFullDbHydrateAt = 0;
+  private static inFlightDbHydrate: Promise<StoredOrder[]> | null = null;
 
-  static async listOrdersAsync(): Promise<StoredOrder[]> {
+  static async listOrdersAsync(forceRefresh = false): Promise<StoredOrder[]> {
     const now = Date.now();
-    if (now - this.lastFullDbHydrateAt > 10000) {
-      this.lastFullDbHydrateAt = now;
+    if (!forceRefresh && this.lastFullDbHydrateAt > 0 && now - this.lastFullDbHydrateAt < 10000) {
+      return this.listOrders();
+    }
+    if (this.inFlightDbHydrate) {
+      return this.inFlightDbHydrate;
+    }
+
+    this.inFlightDbHydrate = (async () => {
       try {
         const dbStatus = await checkDbConnection();
-        if (dbStatus.ok) {
-          const paidRows = await db
-            .select()
-            .from(schema.orders)
-            .where(eq(schema.orders.status, 'paid'));
-          const missingRows = paidRows.filter((r) => {
-            const mem = memoryOrders.get(r.orderNumber);
-            return !mem || !mem.tickets || mem.tickets.length === 0;
-          });
-          if (missingRows.length > 0) {
-            const missingIds = missingRows.map((r) => r.id);
-            const [allItems, allTickets, allTicketTypes] = await Promise.all([
-              db.select().from(schema.orderItems).where(inArray(schema.orderItems.orderId, missingIds)),
-              db.select().from(schema.issuedTickets).where(inArray(schema.issuedTickets.orderId, missingIds)),
-              db.select().from(schema.ticketTypes),
-            ]);
+        if (!dbStatus.ok) {
+          const requireDb = isVercel || Boolean(process.env.DATABASE_URL);
+          if (requireDb && this.lastFullDbHydrateAt === 0) {
+            throw new Error(dbStatus.message || 'Database tijdelijk niet bereikbaar');
+          }
+          return this.listOrders();
+        }
 
-            const ttMap = new Map(allTicketTypes.map((tt) => [tt.id, tt]));
-            const itemsByOrder = new Map<string, typeof allItems>();
-            for (const it of allItems) {
-              const list = itemsByOrder.get(it.orderId) || [];
-              list.push(it);
-              itemsByOrder.set(it.orderId, list);
-            }
-            const ticketsByOrder = new Map<string, typeof allTickets>();
-            for (const tk of allTickets) {
-              const list = ticketsByOrder.get(tk.orderId) || [];
-              list.push(tk);
-              ticketsByOrder.set(tk.orderId, list);
-            }
+        const allDbRows = await db.select().from(schema.orders);
+        const dbByOrderNum = new Map(allDbRows.map((r) => [r.orderNumber, r]));
 
-            for (const row of missingRows) {
-              const rawItems = itemsByOrder.get(row.id) || [];
-              const rawTickets = ticketsByOrder.get(row.id) || [];
-              let hydratedPortalBaseUrl: string | undefined = undefined;
-
-              const hydratedItems: StoredOrderItem[] = rawItems.map((i) => {
-                let title = '';
-                let category = 'entree';
-                let timeslot = '';
-                let delivery = '';
-                let date = '';
-                let time = '';
-                if (i.metadata) {
-                  try {
-                    const meta = typeof i.metadata === 'string' ? JSON.parse(i.metadata) : i.metadata;
-                    if (meta.title) title = meta.title;
-                    if (meta.category) category = meta.category;
-                    if (meta.timeslot) timeslot = meta.timeslot;
-                    if (meta.delivery) delivery = meta.delivery;
-                    if (meta.date) date = meta.date;
-                    if (meta.time) time = meta.time;
-                    if (meta.portalBaseUrl && !hydratedPortalBaseUrl) {
-                      hydratedPortalBaseUrl = String(meta.portalBaseUrl);
-                    }
-                  } catch {}
+        // Synchronize status, environment, refunds, and chargebacks from Supabase into cached orders
+        for (const row of allDbRows) {
+          const mem = memoryOrders.get(row.orderNumber);
+          if (mem) {
+            if (mem.status !== row.status) {
+              mem.status = row.status;
+              if (row.status === 'cancelled' || row.status === 'refunded' || row.status === 'expired' || row.status === 'failed') {
+                if (Array.isArray(mem.tickets)) {
+                  mem.tickets.forEach((t) => { t.status = 'cancelled'; });
                 }
-                if (!title || /^[a-f0-9]{24}$/i.test(title)) {
-                  const tt = ttMap.get(i.ticketTypeId);
-                  if (tt?.title) title = tt.title;
-                }
-                if (!title) title = i.ticketTypeId;
-                return {
-                  id: i.id,
-                  orderId: i.orderId,
-                  ticketTypeId: i.ticketTypeId,
-                  title,
-                  category,
-                  timeslot,
-                  delivery,
-                  date,
-                  time,
-                  quantity: i.quantity,
-                  unitPriceCents: i.unitPriceCents,
-                };
-              });
-
-              const hydratedTickets: StoredIssuedTicket[] = rawTickets.map((t) => {
-                const parentItem = hydratedItems.find((it) => it.id === t.orderItemId);
-                let sessionTitle = parentItem?.title || ttMap.get(parentItem?.ticketTypeId || '')?.title || 'Festival Entreeticket';
-                let dateStr = parentItem?.date || '';
-                let timeStr = parentItem?.time || parentItem?.timeslot || '';
-                if (!dateStr || !timeStr) {
-                  const resolved = OrdersRepository.resolveSessionDateTime(
-                    row.festivalId,
-                    sessionTitle,
-                    dateStr,
-                    timeStr
-                  );
-                  if (!dateStr) dateStr = resolved.dateStr;
-                  if (!timeStr) timeStr = resolved.timeStr;
-                }
-                const cleanTitle = sessionTitle
-                  .replace(/\s*(?:1[0-9]|2[0-3]):[0-5][0-9]\s*[-–—]\s*(?:1[0-9]|2[0-3]):[0-5][0-9]\s*(?:uur)?/gi, '')
-                  .trim();
-                return {
-                  id: t.id,
-                  orderId: t.orderId,
-                  ticketCode: t.ticketCode,
-                  qrPayload: buildQrPayload({
-                    ticketCode: t.ticketCode,
-                    cityName: row.festivalId,
-                    sessionTitle: cleanTitle || sessionTitle,
-                    attendeeName: t.attendeeName,
-                  }),
-                  qrPayloadHash: t.qrPayloadHash,
-                  attendeeName: t.attendeeName,
-                  status: t.status,
-                  sessionTitle: cleanTitle || sessionTitle,
-                  cityName: row.festivalId,
-                  dateStr,
-                  timeStr,
-                  pdfUrl: t.pdfUrl || '',
-                  checkedInAt: t.checkedInAt ? t.checkedInAt.toISOString() : null,
-                  swappedToTicketId: t.swappedToTicketId || undefined,
-                  swapReason: t.swapReason || undefined,
-                  swappedAt: t.swappedAt ? t.swappedAt.toISOString() : undefined,
-                  createdAt: t.createdAt.toISOString(),
-                };
-              });
-
-              const hydrated: StoredOrder = {
-                id: row.id,
-                orderNumber: row.orderNumber,
-                festivalId: row.festivalId,
-                customerName: row.customerName,
-                customerEmail: row.customerEmail,
-                customerPhone: row.customerPhone || undefined,
-                portalBaseUrl: hydratedPortalBaseUrl,
-                subtotalCents: row.subtotalCents,
-                discountCents: row.discountCents,
-                totalCents: row.totalCents,
-                status: row.status,
-                molliePaymentId: row.molliePaymentId || null,
-                paymentMethod: row.paymentMethod || null,
-                createdAt: row.createdAt.toISOString(),
-                paidAt: row.paidAt ? row.paidAt.toISOString() : null,
-                expiresAt: row.expiresAt.toISOString(),
-                items: hydratedItems,
-                tickets: hydratedTickets,
-                environment: 'live',
-              };
-
-              memoryOrders.set(hydrated.orderNumber, hydrated);
-              memoryOrders.set(hydrated.id, hydrated);
+              }
             }
+            const isTestRow =
+              row.environment === 'test' ||
+              Boolean(row.molliePaymentId && String(row.molliePaymentId).startsWith('tr_test_'));
+            mem.environment = isTestRow ? 'test' : 'live';
+            mem.refundedCents = row.refundedCents || 0;
+            mem.chargebackCents = row.chargebackCents || 0;
+            if (row.lastMollieSyncAt) mem.lastMollieSyncAt = row.lastMollieSyncAt.toISOString();
+            if (row.paidAt && !mem.paidAt) mem.paidAt = row.paidAt.toISOString();
+            if (row.discountCents !== mem.discountCents) mem.discountCents = row.discountCents;
           }
         }
-      } catch {}
-    }
-    return this.listOrders();
+
+        // Remove stale memory-only live orders that no longer match DB paid state
+        for (const [key, mem] of Array.from(memoryOrders.entries())) {
+          if (mem.environment === 'live' && !dbByOrderNum.has(mem.orderNumber) && String(mem.id || '').startsWith('tr_')) {
+            memoryOrders.delete(key);
+          }
+        }
+
+        const paidRows = allDbRows.filter((r) => r.status === 'paid');
+        const rowsToHydrate = paidRows.filter((r) => {
+          const mem = memoryOrders.get(r.orderNumber);
+          return !mem || !mem.tickets || mem.tickets.length === 0 || (mem.tickets.length > 0 && !mem.tickets[0].ticketTypeId);
+        });
+
+        // Also hydrate recent non-paid orders (last 48h or cancelled/refunded) that are not in memory yet
+        const cutoffMs = Date.now() - 48 * 60 * 60 * 1000;
+        const nonPaidToHydrate = allDbRows.filter((r) => {
+          if (r.status === 'paid') return false;
+          if (memoryOrders.has(r.orderNumber)) return false;
+          return r.status === 'cancelled' || r.status === 'refunded' || r.createdAt.getTime() >= cutoffMs;
+        });
+
+        const missingRows = [...rowsToHydrate, ...nonPaidToHydrate];
+        if (missingRows.length > 0) {
+          const missingIds = missingRows.map((r) => r.id);
+          const [allItems, allTickets, allTicketTypes] = await Promise.all([
+            db.select().from(schema.orderItems).where(inArray(schema.orderItems.orderId, missingIds)),
+            db.select().from(schema.issuedTickets).where(inArray(schema.issuedTickets.orderId, missingIds)),
+            db.select().from(schema.ticketTypes),
+          ]);
+
+          const ttMap = new Map(allTicketTypes.map((tt) => [tt.id, tt]));
+          const itemsByOrder = new Map<string, typeof allItems>();
+          for (const it of allItems) {
+            const list = itemsByOrder.get(it.orderId) || [];
+            list.push(it);
+            itemsByOrder.set(it.orderId, list);
+          }
+          const ticketsByOrder = new Map<string, typeof allTickets>();
+          for (const tk of allTickets) {
+            const list = ticketsByOrder.get(tk.orderId) || [];
+            list.push(tk);
+            ticketsByOrder.set(tk.orderId, list);
+          }
+
+          for (const row of missingRows) {
+            const rawItems = itemsByOrder.get(row.id) || [];
+            const rawTickets = ticketsByOrder.get(row.id) || [];
+            let hydratedPortalBaseUrl: string | undefined = undefined;
+
+            const hydratedItems: StoredOrderItem[] = rawItems.map((i) => {
+              let title = '';
+              let category = 'entree';
+              let timeslot = '';
+              let delivery = '';
+              let date = '';
+              let time = '';
+              if (i.metadata) {
+                try {
+                  const meta = typeof i.metadata === 'string' ? JSON.parse(i.metadata) : i.metadata;
+                  if (meta.title) title = meta.title;
+                  if (meta.category) category = meta.category;
+                  if (meta.timeslot) timeslot = meta.timeslot;
+                  if (meta.delivery) delivery = meta.delivery;
+                  if (meta.date) date = meta.date;
+                  if (meta.time) time = meta.time;
+                  if (meta.portalBaseUrl && !hydratedPortalBaseUrl) {
+                    hydratedPortalBaseUrl = String(meta.portalBaseUrl);
+                  }
+                } catch {}
+              }
+              if (!title || /^[a-f0-9]{24}$/i.test(title)) {
+                const tt = ttMap.get(i.ticketTypeId);
+                if (tt?.title) title = tt.title;
+              }
+              if (!title) title = i.ticketTypeId;
+              return {
+                id: i.id,
+                orderId: i.orderId,
+                ticketTypeId: i.ticketTypeId,
+                title,
+                category,
+                timeslot,
+                delivery,
+                date,
+                time,
+                quantity: i.quantity,
+                unitPriceCents: i.unitPriceCents,
+              };
+            });
+
+            const hydratedTickets: StoredIssuedTicket[] = rawTickets.map((t) => {
+              const parentItem = hydratedItems.find((it) => it.id === t.orderItemId);
+              let sessionTitle = parentItem?.title || ttMap.get(parentItem?.ticketTypeId || '')?.title || 'Festival Entreeticket';
+              let dateStr = parentItem?.date || '';
+              let timeStr = parentItem?.time || parentItem?.timeslot || '';
+              if (!dateStr || !timeStr) {
+                const resolved = OrdersRepository.resolveSessionDateTime(
+                  row.festivalId,
+                  sessionTitle,
+                  dateStr,
+                  timeStr
+                );
+                if (!dateStr) dateStr = resolved.dateStr;
+                if (!timeStr) timeStr = resolved.timeStr;
+              }
+              const cleanTitle = sessionTitle
+                .replace(/\s*(?:1[0-9]|2[0-3]):[0-5][0-9]\s*[-–—]\s*(?:1[0-9]|2[0-3]):[0-5][0-9]\s*(?:uur)?/gi, '')
+                .trim();
+              return {
+                id: t.id,
+                orderId: t.orderId,
+                ticketTypeId: parentItem?.ticketTypeId,
+                ticketCode: t.ticketCode,
+                qrPayload: buildQrPayload({
+                  ticketCode: t.ticketCode,
+                  cityName: row.festivalId,
+                  sessionTitle: cleanTitle || sessionTitle,
+                  attendeeName: t.attendeeName,
+                }),
+                qrPayloadHash: t.qrPayloadHash,
+                attendeeName: t.attendeeName,
+                status: t.status,
+                sessionTitle: cleanTitle || sessionTitle,
+                cityName: row.festivalId,
+                dateStr,
+                timeStr,
+                pdfUrl: t.pdfUrl || '',
+                checkedInAt: t.checkedInAt ? t.checkedInAt.toISOString() : null,
+                swappedToTicketId: t.swappedToTicketId || undefined,
+                swapReason: t.swapReason || undefined,
+                swappedAt: t.swappedAt ? t.swappedAt.toISOString() : undefined,
+                createdAt: t.createdAt.toISOString(),
+              };
+            });
+
+            const isTestPayment =
+              row.environment === 'test' ||
+              Boolean(row.molliePaymentId && String(row.molliePaymentId).startsWith('tr_test_'));
+            const hydrated: StoredOrder = {
+              id: row.id,
+              orderNumber: row.orderNumber,
+              festivalId: row.festivalId,
+              customerName: row.customerName,
+              customerEmail: row.customerEmail,
+              customerPhone: row.customerPhone || undefined,
+              portalBaseUrl: hydratedPortalBaseUrl,
+              subtotalCents: row.subtotalCents,
+              discountCents: row.discountCents,
+              totalCents: row.totalCents,
+              refundedCents: row.refundedCents || 0,
+              chargebackCents: row.chargebackCents || 0,
+              discountCodeId: row.discountCodeId || null,
+              status: row.status,
+              molliePaymentId: row.molliePaymentId || null,
+              paymentMethod: row.paymentMethod || null,
+              createdAt: row.createdAt.toISOString(),
+              paidAt: row.paidAt ? row.paidAt.toISOString() : null,
+              expiresAt: row.expiresAt.toISOString(),
+              lastMollieSyncAt: row.lastMollieSyncAt ? row.lastMollieSyncAt.toISOString() : null,
+              items: hydratedItems,
+              tickets: hydratedTickets,
+              environment: isTestPayment ? 'test' : 'live',
+            };
+
+            memoryOrders.set(hydrated.orderNumber, hydrated);
+            memoryOrders.set(hydrated.id, hydrated);
+          }
+        }
+
+        // Only update timestamp AFTER database hydration actually succeeded!
+        this.lastFullDbHydrateAt = Date.now();
+        return this.listOrders();
+      } catch (err) {
+        console.error('[OrdersRepository] listOrdersAsync DB error:', err);
+        const requireDb = isVercel || Boolean(process.env.DATABASE_URL);
+        if (requireDb && this.lastFullDbHydrateAt === 0) {
+          throw err;
+        }
+        return this.listOrders();
+      } finally {
+        this.inFlightDbHydrate = null;
+      }
+    })();
+
+    return this.inFlightDbHydrate;
   }
 
   /**

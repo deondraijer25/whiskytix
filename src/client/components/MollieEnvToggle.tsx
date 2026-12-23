@@ -54,7 +54,7 @@ export const MollieEnvToggle: React.FC<MollieEnvToggleProps> = ({
         onClick={() => handleSelect('live')}
         className={`${buttonPadding} rounded font-bold transition-all cursor-pointer ${
           env === 'live'
-            ? 'bg-[#006448] text-white border border-[#1D1C1A]'
+            ? 'bg-[var(--city-primary,#006448)] text-white border border-[#1D1C1A]'
             : 'text-[#4c5752] hover:text-[#1D1C1A]'
         }`}
         title="Schakel naar de live modus: bekijk echte betaalde festivaltickets en omzet"
