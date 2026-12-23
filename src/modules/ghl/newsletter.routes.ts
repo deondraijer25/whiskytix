@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 
 const GHL_API_BASE = 'https://services.leadconnectorhq.com';
 const GHL_FIELD_OPTIN = 'retpT0hM1RLcpaj2qIKt';
+const GHL_FIELD_OPTIN_DATUM = 'PxgEZ2t2YWUuhLt1xfrc';
 const GHL_DEFAULT_API_KEY = 'pit-150d6114-ac2c-4cf7-9d5c-ffc20499c790';
 const GHL_DEFAULT_LOCATION_ID = '1OZ9uxIBFoxwbheVC5iN';
 
@@ -73,11 +74,15 @@ export async function registerNewsletterRoutes(server: FastifyInstance): Promise
 
       try {
         // 1. Upsert contact zonder tags mee te sturen zodat bestaande klant-tags behouden blijven
+        const optinDateIso = new Date().toISOString().slice(0, 10);
         const upsertPayload: Record<string, unknown> = {
           locationId,
           email: rawEmail,
           source: `Nieuwsbrief Website (${cityMeta.label})`,
-          customFields: [{ id: GHL_FIELD_OPTIN, field_value: 'Ja' }],
+          customFields: [
+            { id: GHL_FIELD_OPTIN, field_value: 'Ja' },
+            { id: GHL_FIELD_OPTIN_DATUM, field_value: optinDateIso },
+          ],
         };
         if (firstName) {
           upsertPayload.firstName = firstName;
