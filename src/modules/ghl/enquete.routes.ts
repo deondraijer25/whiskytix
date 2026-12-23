@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 
 const GHL_API_BASE = 'https://services.leadconnectorhq.com';
 const GHL_FIELD_OPTIN = 'retpT0hM1RLcpaj2qIKt';
+const GHL_FIELD_OPTIN_DATUM = 'PxgEZ2t2YWUuhLt1xfrc';
 const GHL_FIELD_CIJFER = 'QQ4JlPjIl1COFRw0Mvie';
 const GHL_FIELD_VOORKEUR_FLES = '20z4rPP4tEpqPjFgLWeJ';
 
@@ -47,6 +48,9 @@ export async function registerEnqueteRoutes(server: FastifyInstance) {
     const customFields: Array<{ id: string; field_value: string | number }> = [
       { id: GHL_FIELD_OPTIN, field_value: optinVal },
     ];
+    if (optinVal === 'Ja') {
+      customFields.push({ id: GHL_FIELD_OPTIN_DATUM, field_value: new Date().toISOString().slice(0, 10) });
+    }
     if (!Number.isNaN(cijferNum) && cijferNum >= 1 && cijferNum <= 10) {
       customFields.push({ id: GHL_FIELD_CIJFER, field_value: cijferNum });
     }
