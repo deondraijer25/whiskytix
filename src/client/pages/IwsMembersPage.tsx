@@ -102,6 +102,7 @@ export interface IwsConscriboStats {
   byType: Record<string, number>;
   byPaymentMethod: Record<string, number>;
   lastSyncedAt: string;
+  claimsDbWarning?: string | null;
 }
 
 function formatDateNl(isoDate: string): string {
@@ -592,6 +593,20 @@ export const IwsMembersPage: React.FC = () => {
             className="px-2.5 py-1 bg-[#006448] text-white rounded font-extrabold text-xs cursor-pointer"
           >
             Sluiten
+          </button>
+        </div>
+      )}
+
+      {/* DB Claims Warning */}
+      {stats?.claimsDbWarning && (
+        <div className="bg-amber-50 border-2 border-amber-700 rounded-lg p-3.5 text-xs sm:text-sm text-amber-950 font-bold flex items-center justify-between gap-3">
+          <span>{stats.claimsDbWarning}</span>
+          <button
+            type="button"
+            onClick={() => fetchMembers(true)}
+            className="px-3 py-1 bg-amber-800 text-white rounded font-extrabold text-xs cursor-pointer shrink-0"
+          >
+            Opnieuw laden
           </button>
         </div>
       )}

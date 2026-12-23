@@ -12,6 +12,7 @@ import {
   Users,
 } from 'lucide-react';
 import { INITIAL_FESTIVALS } from '../data/mockData';
+import { getCityTheme } from '../data/cityThemes';
 import { useEnvironment } from '../context/EnvironmentContext';
 import { MollieEnvToggle } from '../components/MollieEnvToggle';
 
@@ -27,6 +28,8 @@ interface CatalogItem {
   capacity?: number;
   sold?: number;
   isSoldOut?: boolean;
+  isHidden?: boolean;
+  statusBadge?: string;
   day?: string;
 }
 
@@ -50,6 +53,8 @@ interface InventoryCardItem {
   reserved: number;
   max: number;
   isSoldOut: boolean;
+  isHidden?: boolean;
+  isUnlisted?: boolean;
   bookings: BookingEntry[];
 }
 
@@ -195,6 +200,7 @@ export const InventoryPage: React.FC = () => {
   const [activeSectionFilter, setActiveSectionFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [onlyWithBookings, setOnlyWithBookings] = useState<boolean>(false);
+  const [showHiddenAndUnlisted, setShowHiddenAndUnlisted] = useState<boolean>(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [tempCapacity, setTempCapacity] = useState<number>(0);
   const [expandedBookingsId, setExpandedBookingsId] = useState<string | null>(null);
@@ -204,6 +210,7 @@ export const InventoryPage: React.FC = () => {
 
   const effectiveCity = (cityId as any) || selectedCity;
   const activeFestival = INITIAL_FESTIVALS.find((f: any) => f.id === effectiveCity);
+  const cityTheme = getCityTheme(effectiveCity);
 
   const fetchLiveInventory = async (targetEnv?: 'test' | 'live') => {
     const activeEnv = targetEnv || mollieEnv;
@@ -235,10 +242,13 @@ export const InventoryPage: React.FC = () => {
           reserved: 0,
           max: cap,
           isSoldOut: Boolean(ci.isSoldOut),
+          isHidden: Boolean(ci.isHidden || ci.statusBadge === 'hidden'),
+          isUnlisted: false,
           bookings: [],
         };
       });
 
+      const byId = new Map<string, InventoryCardItem>(built.map((b) => [b.id, b]));
       const nowMs = Date.now();
       const paidOrders = orders.filter((o) => o.status === 'paid');
       const pendingOrders = orders.filter((o) => {
@@ -247,13 +257,20 @@ export const InventoryPage: React.FC = () => {
         return true;
       });
 
-      // Count paid tickets + collect buyer bookings per item
+      // Count active paid tickets (excluding cancelled & swapped) + collect buyer bookings per item
       for (const order of paidOrders) {
         const tickets = Array.isArray(order.tickets) ? order.tickets : [];
         const perItemCount = new Map<string, number>();
 
         for (const t of tickets) {
-          let matched = matchTicketToItem(t, built);
+          if (t.status === 'cancelled' || t.status === 'swapped') continue;
+
+          // 1. Primary 1-on-1 match by GHL ticketTypeId
+          let matched: InventoryCardItem | null =
+            t.ticketTypeId && byId.has(String(t.ticketTypeId))
+              ? byId.get(String(t.ticketTypeId))!
+              : matchTicketToItem(t, built);
+
           if (!matched && t.session) {
             const fallbackTitle = String(t.session).replace(/\s*\[(verzenden|ophalen)\]\s*/gi, '').trim();
             const fallbackKey = `unlisted::${normalizeTitle(fallbackTitle)}::${extractWeekday(t.dateStr || '')}::${extractStartTime(t.timeStr || '')}`;
@@ -271,6 +288,8 @@ export const InventoryPage: React.FC = () => {
                 reserved: 0,
                 max: 0,
                 isSoldOut: false,
+                isHidden: false,
+                isUnlisted: true,
                 bookings: [],
               };
               built.push(matched);
@@ -300,7 +319,11 @@ export const InventoryPage: React.FC = () => {
       for (const order of pendingOrders) {
         const tickets = Array.isArray(order.tickets) ? order.tickets : [];
         for (const t of tickets) {
-          const matched = matchTicketToItem(t, built);
+          if (t.status === 'cancelled' || t.status === 'swapped') continue;
+          const matched =
+            t.ticketTypeId && byId.has(String(t.ticketTypeId))
+              ? byId.get(String(t.ticketTypeId))!
+              : matchTicketToItem(t, built);
           if (matched) {
             matched.reserved += 1;
           }
@@ -350,19 +373,29 @@ export const InventoryPage: React.FC = () => {
     });
   }, [items, capacityOverrides, soldOutOverrides]);
 
+  const hiddenOrUnlistedCount = useMemo(() => {
+    return enrichedItems.filter((i) => i.isHidden || i.isUnlisted).length;
+  }, [enrichedItems]);
+
+  const scopedEnrichedItems = useMemo(() => {
+    if (showHiddenAndUnlisted) return enrichedItems;
+    return enrichedItems.filter((i) => !i.isHidden && !i.isUnlisted);
+  }, [enrichedItems, showHiddenAndUnlisted]);
+
   const availableSections = useMemo(() => {
     return SECTION_CONFIGS.map((cfg) => {
-      const sectionItems = enrichedItems.filter((i) => i.sectionKey === cfg.key);
+      const sectionItems = scopedEnrichedItems.filter((i) => i.sectionKey === cfg.key);
       const totalSold = sectionItems.reduce((acc, i) => acc + i.sold, 0);
       const totalCap = sectionItems.reduce((acc, i) => acc + i.max, 0);
       return {
         ...cfg,
+        dotColor: cfg.key === 'entree' ? cityTheme.primary : cfg.dotColor,
         items: sectionItems,
         totalSold,
         totalCap,
       };
     }).filter((s) => s.items.length > 0);
-  }, [enrichedItems]);
+  }, [scopedEnrichedItems, cityTheme.primary]);
 
   const visibleSections = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -434,13 +467,13 @@ export const InventoryPage: React.FC = () => {
       <div className="bg-[#FCFAF7] border-2 border-[#1D1C1A] rounded-lg p-6 shadow-[5px_5px_0px_rgba(29,28,26,0.9)] flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 mb-1 flex-wrap">
-            <span className="text-xs font-extrabold uppercase tracking-widest text-[#006448] bg-[#d8e7e2] px-2 py-0.5 rounded border border-[#8ba198]">
+            <span className={`text-xs font-extrabold uppercase tracking-widest px-2 py-0.5 rounded border ${cityTheme.badgeClass}`}>
               {activeFestival ? `${activeFestival.edition} • Capaciteit` : 'Voorraad & Toegangscontrole'}
             </span>
             <span
               className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${
                 mollieEnv === 'live'
-                  ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                  ? cityTheme.badgeClass
                   : 'bg-amber-100 text-amber-800 border-amber-300'
               }`}
             >
@@ -479,7 +512,7 @@ export const InventoryPage: React.FC = () => {
                   onClick={() => setSelectedCity(c.id as any)}
                   className={`flex-1 sm:flex-initial px-3 py-1.5 rounded text-xs font-extrabold uppercase tracking-wider transition-all text-center ${
                     selectedCity === c.id
-                      ? 'bg-[#006448] text-white shadow-[2px_2px_0px_rgba(29,28,26,0.9)]'
+                      ? `${getCityTheme(c.id).activeBtnClass} shadow-[2px_2px_0px_rgba(29,28,26,0.9)]`
                       : 'text-[#4c5752] hover:text-[#1D1C1A]'
                   }`}
                 >
@@ -498,11 +531,11 @@ export const InventoryPage: React.FC = () => {
             onClick={() => setActiveSectionFilter('all')}
             className={`px-3 py-1.5 rounded text-xs font-extrabold uppercase tracking-wider border-2 transition-all ${
               activeSectionFilter === 'all'
-                ? 'bg-[#006448] text-white border-[#1D1C1A] shadow-[2px_2px_0px_rgba(29,28,26,0.9)]'
+                ? `${cityTheme.activeBtnClass} border-[#1D1C1A] shadow-[2px_2px_0px_rgba(29,28,26,0.9)]`
                 : 'bg-[#FAF7F2] text-[#4c5752] border-[#c1d4ce] hover:border-[#1D1C1A]'
             }`}
           >
-            Alle onderdelen ({enrichedItems.reduce((acc, i) => acc + i.sold, 0)})
+            Alle onderdelen ({scopedEnrichedItems.reduce((acc, i) => acc + i.sold, 0)})
           </button>
           {availableSections.map((sec) => (
             <button
@@ -510,7 +543,7 @@ export const InventoryPage: React.FC = () => {
               onClick={() => setActiveSectionFilter(sec.key)}
               className={`px-3 py-1.5 rounded text-xs font-extrabold uppercase tracking-wider border-2 transition-all flex items-center gap-1.5 ${
                 activeSectionFilter === sec.key
-                  ? 'bg-[#006448] text-white border-[#1D1C1A] shadow-[2px_2px_0px_rgba(29,28,26,0.9)]'
+                  ? `${cityTheme.activeBtnClass} border-[#1D1C1A] shadow-[2px_2px_0px_rgba(29,28,26,0.9)]`
                   : 'bg-[#FAF7F2] text-[#4c5752] border-[#c1d4ce] hover:border-[#1D1C1A]'
               }`}
             >
@@ -536,22 +569,36 @@ export const InventoryPage: React.FC = () => {
             />
           </div>
 
-          <label className="inline-flex items-center gap-2 text-xs font-extrabold text-[#1D1C1A] cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={onlyWithBookings}
-              onChange={(e) => setOnlyWithBookings(e.target.checked)}
-              className="w-4 h-4 accent-[#006448] rounded border-2 border-[#1D1C1A]"
-            />
-            <span>Alleen onderdelen met boekingen (&gt; 0 verkocht)</span>
-          </label>
+          <div className="flex flex-wrap items-center gap-4">
+            <label className="inline-flex items-center gap-2 text-xs font-extrabold text-[#1D1C1A] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={onlyWithBookings}
+                onChange={(e) => setOnlyWithBookings(e.target.checked)}
+                className={`w-4 h-4 ${cityTheme.checkboxAccent} rounded border-2 border-[#1D1C1A]`}
+              />
+              <span>Alleen onderdelen met boekingen (&gt; 0 verkocht)</span>
+            </label>
+
+            {hiddenOrUnlistedCount > 0 && (
+              <label className="inline-flex items-center gap-2 text-xs font-bold text-[#4c5752] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={showHiddenAndUnlisted}
+                  onChange={(e) => setShowHiddenAndUnlisted(e.target.checked)}
+                  className={`w-4 h-4 ${cityTheme.checkboxAccent} rounded border-2 border-[#1D1C1A]`}
+                />
+                <span>Toon verborgen / concept items ({hiddenOrUnlistedCount})</span>
+              </label>
+            )}
+          </div>
         </div>
       </div>
 
       {/* Loading State */}
       {loading && items.length === 0 && (
         <div className="bg-[#FCFAF7] border-2 border-[#1D1C1A] rounded-lg p-10 text-center shadow-[4px_4px_0px_rgba(29,28,26,0.9)]">
-          <RefreshCw className="w-6 h-6 animate-spin text-[#006448] mx-auto mb-2" />
+          <RefreshCw className={`w-6 h-6 animate-spin ${cityTheme.textClass} mx-auto mb-2`} />
           <p className="text-sm font-extrabold text-[#1D1C1A]">Live zaalcapaciteit &amp; bestellingen laden...</p>
         </div>
       )}
@@ -595,9 +642,21 @@ export const InventoryPage: React.FC = () => {
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#006448] bg-[#d8e7e2] px-2 py-0.5 rounded border border-[#8ba198] inline-block">
-                        {s.dateStr}
-                      </span>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className={`text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded border inline-block ${cityTheme.badgeClass}`}>
+                          {s.dateStr}
+                        </span>
+                        {s.isHidden && (
+                          <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded border bg-amber-100 text-amber-900 border-amber-300">
+                            Verborgen in CRM
+                          </span>
+                        )}
+                        {s.isUnlisted && (
+                          <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded border bg-stone-200 text-stone-800 border-stone-400">
+                            Niet in actieve catalogus
+                          </span>
+                        )}
+                      </div>
                       <h3 className="font-extrabold text-sm sm:text-base text-[#1D1C1A] mt-1 leading-snug">
                         {s.title}
                       </h3>
@@ -613,7 +672,7 @@ export const InventoryPage: React.FC = () => {
                       className={`px-2.5 py-1 rounded text-xs font-extrabold uppercase tracking-wider border-2 transition-all flex items-center gap-1 shrink-0 ${
                         isFull
                           ? 'bg-red-800 text-white border-[#1D1C1A] shadow-[2px_2px_0px_rgba(29,28,26,0.9)]'
-                          : 'bg-emerald-100 text-[#006448] border-[#006448]'
+                          : cityTheme.statusAvailableClass
                       }`}
                     >
                       {isFull ? (
@@ -636,7 +695,7 @@ export const InventoryPage: React.FC = () => {
                           ? `${s.sold.toLocaleString('nl-NL')} / ${s.max.toLocaleString('nl-NL')} ${section.unitLabel}`
                           : `${s.sold.toLocaleString('nl-NL')} ${section.unitLabel} verkocht`}
                       </span>
-                      <span className={pct >= 90 ? 'text-red-700' : 'text-[#006448]'}>
+                      <span className={pct >= 90 ? 'text-red-700' : cityTheme.textClass}>
                         {hasCapacity ? `${pct}% bezet` : 'Geen limiet'}
                       </span>
                     </div>
@@ -648,7 +707,7 @@ export const InventoryPage: React.FC = () => {
                             ? 'bg-red-800'
                             : pct >= 80
                             ? 'bg-amber-600'
-                            : 'bg-[#006448]'
+                            : cityTheme.progressBg
                         }`}
                         style={{ width: hasCapacity ? `${pct}%` : s.sold > 0 ? '100%' : '0%' }}
                       ></div>
@@ -690,7 +749,7 @@ export const InventoryPage: React.FC = () => {
                               onClick={() => setExpandedBookingsId(isExpanded ? null : s.id)}
                               className="text-xs font-extrabold text-[#1D1C1A] bg-[#FAF7F2] hover:bg-[#EFE9DF] border border-[#1D1C1A] px-2 py-0.5 rounded flex items-center gap-1"
                             >
-                              <Users className="w-3 h-3 text-[#006448]" />
+                              <Users className={`w-3 h-3 ${cityTheme.textClass}`} />
                               <span>
                                 {s.bookings.length} {s.bookings.length === 1 ? 'boeking' : 'boekingen'}
                               </span>
@@ -701,7 +760,7 @@ export const InventoryPage: React.FC = () => {
 
                         <button
                           onClick={() => startEdit(s)}
-                          className="text-xs font-extrabold text-[#006448] hover:underline flex items-center gap-1 self-start sm:self-auto"
+                          className={`text-xs font-extrabold ${cityTheme.textClass} hover:underline flex items-center gap-1 self-start sm:self-auto`}
                         >
                           <Edit3 className="w-3.5 h-3.5" />
                           <span>Capaciteit Wijzigen</span>
@@ -722,7 +781,7 @@ export const InventoryPage: React.FC = () => {
                             <span className="font-extrabold text-[#1D1C1A]">{b.customerName}</span>
                             <span className="text-[#4c5752] ml-2 font-mono text-[11px]">{b.orderNumber}</span>
                           </div>
-                          <span className="font-extrabold text-[#006448] shrink-0">
+                          <span className={`font-extrabold ${cityTheme.textClass} shrink-0`}>
                             {b.quantity}x
                           </span>
                         </div>

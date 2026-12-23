@@ -91,7 +91,7 @@ export const DoorMonitorPage: React.FC = () => {
     const interval = setInterval(() => {
       if (document.visibilityState === 'hidden') return;
       fetchDoorData(mollieEnv);
-    }, 10000);
+    }, 30000);
     return () => clearInterval(interval);
   }, [activeFestival.id, mollieEnv]);
 

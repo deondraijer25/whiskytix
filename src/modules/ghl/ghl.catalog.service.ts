@@ -18,6 +18,8 @@ export interface LiveCatalogItem {
   location: string;
   description?: string;
   isSoldOut?: boolean;
+  isHidden?: boolean;
+  statusBadge?: string;
   capacity?: number;
   sold?: number;
   statusText?: string;
@@ -100,13 +102,13 @@ function calculateCityStats(
   const cityNames = {
     gent: 'Gents Whisky Festival',
     denhaag: 'International Whisky Festival Den Haag',
-    amsterdam: 'Whisky Weekend Amsterdam',
+    amsterdam: 'Amsterdam Whisky Festival',
   };
 
   const result = {} as Record<'gent' | 'denhaag' | 'amsterdam', CityCatalogStats>;
 
   for (const city of cities) {
-    const cityItems = items.filter((i) => i.city === city);
+    const cityItems = items.filter((i) => i.city === city && !i.isHidden);
     const totalCapacity = cityItems.reduce((acc, i) => acc + (i.capacity || 0), 0);
     const totalSold = cityItems.reduce((acc, i) => acc + (i.sold || 0), 0);
     const pct = totalCapacity > 0 ? ((totalSold / totalCapacity) * 100).toFixed(1) : '0.0';
@@ -185,10 +187,10 @@ export class GhlCatalogService {
           },
           amsterdam: {
             city: 'amsterdam',
-            cityName: 'Whisky Weekend Amsterdam',
-            totalCapacity: 2860,
+            cityName: 'Amsterdam Whisky Festival',
+            totalCapacity: 1320,
             totalSold: 0,
-            ticketTypesCount: 22,
+            ticketTypesCount: 8,
             soldPercentage: '0.0',
           },
         },
@@ -339,6 +341,8 @@ export class GhlCatalogService {
         capacity,
         sold,
         isSoldOut,
+        isHidden: rawBadge === 'hidden',
+        statusBadge: rawBadge || undefined,
         statusText: isSoldOut
           ? 'Uitverkocht'
           : rawBadge === 'hidden'

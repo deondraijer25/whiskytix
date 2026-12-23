@@ -155,6 +155,7 @@ export const CreateInvitationPage: React.FC = () => {
           customerPhone: guestPhone.trim() || undefined,
           city: selectedCity,
           sessionTitle: selectedItem.title,
+          ticketTypeId: selectedItem.id,
           dateStr: selectedItem.dateStr,
           timeStr: selectedItem.timeStr,
           quantity: guestQuantity,

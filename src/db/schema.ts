@@ -52,7 +52,7 @@ export const ticketTypes = pgTable('ticket_types', {
   festivalCatIdx: index('ticket_festival_cat_idx').on(table.festivalId, table.category),
 }));
 
-// 4. Kortingscodes & Vouchers
+// 4. Kortingscodes & Vouchers (inclusief Cadeaubonnen met restsaldo)
 export const discountCodes = pgTable('discount_codes', {
   id: uuid('id').defaultRandom().primaryKey(),
   code: text('code').unique().notNull(),
@@ -66,7 +66,33 @@ export const discountCodes = pgTable('discount_codes', {
   validFrom: timestamp('valid_from'),
   validUntil: timestamp('valid_until'),
   isActive: boolean('is_active').default(true).notNull(),
+  isGiftCard: boolean('is_gift_card').default(false).notNull(),
+  initialAmountCents: integer('initial_amount_cents'),
+  remainingAmountCents: integer('remaining_amount_cents'),
+  buyerName: text('buyer_name'),
+  buyerEmail: text('buyer_email'),
+  recipientName: text('recipient_name'),
+  recipientEmail: text('recipient_email'),
+  personalMessage: text('personal_message'),
+  deliveryMode: text('delivery_mode').default('self'),
+  sourceOrderNumber: text('source_order_number'),
+  createdAt: timestamp('created_at').defaultNow(),
 });
+
+// 4b. Cadeaubon Saldo- & Bestedingslog
+export const giftCardTransactions = pgTable('gift_card_transactions', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  discountCodeId: uuid('discount_code_id').references(() => discountCodes.id),
+  code: text('code').notNull(),
+  orderNumber: text('order_number'),
+  festivalId: text('festival_id'),
+  type: text('type').notNull(), // 'issued' | 'redeemed' | 'refunded' | 'manual'
+  amountCents: integer('amount_cents').notNull(),
+  balanceAfterCents: integer('balance_after_cents').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+}, (table) => ({
+  codeIdx: index('gift_card_tx_code_idx').on(table.code),
+}));
 
 // 5. Bestellingen (#WF-XXXXX reeks)
 export const orders = pgTable('orders', {
@@ -79,6 +105,9 @@ export const orders = pgTable('orders', {
   subtotalCents: integer('subtotal_cents').notNull(),
   discountCents: integer('discount_cents').default(0).notNull(),
   totalCents: integer('total_cents').notNull(),
+  refundedCents: integer('refunded_cents').default(0).notNull(),
+  chargebackCents: integer('chargeback_cents').default(0).notNull(),
+  environment: text('environment').default('live').notNull(),
   discountCodeId: uuid('discount_code_id').references(() => discountCodes.id),
   molliePaymentId: text('mollie_payment_id').unique(),
   status: orderStatusEnum('status').default('pending').notNull(),
@@ -87,9 +116,11 @@ export const orders = pgTable('orders', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
   paidAt: timestamp('paid_at'),
   expiresAt: timestamp('expires_at').notNull(),
+  lastMollieSyncAt: timestamp('last_mollie_sync_at'),
 }, (table) => ({
   emailIdx: index('orders_email_idx').on(table.customerEmail),
   mollieIdx: index('orders_mollie_idx').on(table.molliePaymentId),
+  envFestStatusIdx: index('orders_env_fest_status_idx').on(table.environment, table.festivalId, table.status),
 }));
 
 // 6. Bestelde Items

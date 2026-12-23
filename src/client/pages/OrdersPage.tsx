@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { Search, ShoppingBag, CheckCircle2, Clock, X, ChevronRight, Download, Mail, RefreshCw, Plus, Ticket, UserCheck, CheckCircle, Calendar, Check } from 'lucide-react';
-import { INITIAL_FESTIVALS, Order } from '../data/mockData';
+import { INITIAL_FESTIVALS, Order, getOrderNetCents } from '../data/mockData';
 import { OrderDetailDrawer } from '../components/OrderDetailDrawer';
 import { getFestivalCatalog, FestivalCatalogItem, formatEuro } from '../data/festivalCatalog';
 import { useEnvironment } from '../context/EnvironmentContext';
@@ -163,7 +163,7 @@ export const OrdersPage: React.FC = () => {
   const totalRevenueCents = useMemo(() => {
     return filteredOrders
       .filter((o) => o.status === 'paid')
-      .reduce((acc, o) => acc + (o.totalCents || 0), 0);
+      .reduce((acc, o) => acc + getOrderNetCents(o), 0);
   }, [filteredOrders]);
 
   const isPrelaunch = false;
@@ -247,7 +247,7 @@ export const OrdersPage: React.FC = () => {
               <option value="all">Alle Steden</option>
               <option value="gent">Gent (Actief)</option>
               <option value="denhaag">Den Haag (Actief)</option>
-              <option value="amsterdam">Amsterdam (Prep)</option>
+              <option value="amsterdam">Amsterdam (Actief)</option>
             </select>
           )}
 
@@ -300,8 +300,13 @@ export const OrdersPage: React.FC = () => {
               <div className="pt-2 border-t border-[#c1d4ce] flex items-center justify-between text-xs">
                 <div>
                   <span className="font-extrabold text-sm text-[#1D1C1A]">
-                    € {(order.totalCents / 100).toFixed(2).replace('.', ',')}
+                    € {(getOrderNetCents(order) / 100).toFixed(2).replace('.', ',')}
                   </span>
+                  {((order.refundedCents || 0) + (order.chargebackCents || 0)) > 0 && (
+                    <div className="text-[10px] font-bold text-rose-700">
+                      - € {(((order.refundedCents || 0) + (order.chargebackCents || 0)) / 100).toFixed(2).replace('.', ',')} retour
+                    </div>
+                  )}
                   <div className="text-[10px] text-gray-500 font-medium">
                     {formatOrderDate(order.createdAt)}
                   </div>
@@ -311,6 +316,10 @@ export const OrdersPage: React.FC = () => {
                   {order.status === 'paid' ? (
                     <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full border border-emerald-300">
                       <CheckCircle2 className="w-3 h-3" /> Betaald
+                    </span>
+                  ) : order.status === 'refunded' ? (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-rose-800 bg-rose-100 px-2 py-0.5 rounded-full border border-rose-300">
+                      <X className="w-3 h-3" /> Terugbetaald
                     </span>
                   ) : (order.status as string) === 'cancelled' || (order.status as string) === 'canceled' ? (
                     <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-rose-800 bg-rose-100 px-2 py-0.5 rounded-full border border-rose-300">
@@ -401,7 +410,12 @@ export const OrdersPage: React.FC = () => {
                       </span>
                     </td>
                     <td className="py-3 px-4 font-extrabold text-[#1D1C1A]">
-                      € {((order.totalCents || 0) / 100).toFixed(2).replace('.', ',')}
+                      <div>€ {(getOrderNetCents(order) / 100).toFixed(2).replace('.', ',')}</div>
+                      {((order.refundedCents || 0) + (order.chargebackCents || 0)) > 0 && (
+                        <div className="text-[10px] font-bold text-rose-700 whitespace-nowrap">
+                          - € {(((order.refundedCents || 0) + (order.chargebackCents || 0)) / 100).toFixed(2).replace('.', ',')} retour
+                        </div>
+                      )}
                     </td>
                     <td className="py-3 px-4 text-[#4c5752] whitespace-nowrap">
                       {formatOrderDate(order.createdAt)}
@@ -410,6 +424,10 @@ export const OrdersPage: React.FC = () => {
                       {order.status === 'paid' ? (
                         <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full border border-emerald-300">
                           <CheckCircle2 className="w-3 h-3" /> Betaald
+                        </span>
+                      ) : order.status === 'refunded' ? (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-rose-800 bg-rose-100 px-2 py-0.5 rounded-full border border-rose-300">
+                          <X className="w-3 h-3" /> Terugbetaald
                         </span>
                       ) : (order.status as string) === 'cancelled' || (order.status as string) === 'canceled' ? (
                         <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-rose-800 bg-rose-100 px-2 py-0.5 rounded-full border border-rose-300">

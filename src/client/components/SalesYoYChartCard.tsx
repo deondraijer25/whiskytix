@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Order } from '../data/mockData';
+import { Order, getOrderNetCents } from '../data/mockData';
 
 interface YoYPoint {
   label: string;
@@ -111,16 +111,21 @@ export const SalesYoYChartCard: React.FC<SalesYoYChartCardProps> = ({
     return () => {
       active = false;
     };
-  }, [cityId, mollieEnv, paidOrders.length]);
+  }, [cityId, mollieEnv]);
 
   // Exact live KPI totals from paidOrders prop so 'season' mode always matches the KPI cards 100%
   const liveKpiOrdersCount = paidOrders.length;
   const liveKpiRevenueEur = useMemo(
-    () => Math.round(paidOrders.reduce((acc, o) => acc + (o.totalCents || 0), 0)) / 100,
+    () => Math.round(paidOrders.reduce((acc, o) => acc + getOrderNetCents(o), 0)) / 100,
     [paidOrders]
   );
   const liveKpiTicketsCount = useMemo(
-    () => paidOrders.reduce((acc, o) => acc + (o.tickets?.length || 1), 0),
+    () =>
+      paidOrders.reduce((acc, o) => {
+        if (!Array.isArray(o.tickets) || o.tickets.length === 0) return acc + 1;
+        const activeCount = o.tickets.filter((t) => t.status !== 'cancelled' && t.status !== 'swapped').length;
+        return acc + activeCount;
+      }, 0),
     [paidOrders]
   );
 

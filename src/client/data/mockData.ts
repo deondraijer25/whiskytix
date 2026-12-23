@@ -1,5 +1,6 @@
 export interface Festival {
   id: 'all' | 'denhaag' | 'amsterdam' | 'gent';
+  city: string;
   name: string;
   edition: string;
   location: string;
@@ -24,7 +25,10 @@ export interface Order {
   cityName: string;
   itemsSummary: string;
   totalCents: number;
-  status: 'paid' | 'pending' | 'refunded' | 'expired' | 'canceled';
+  refundedCents?: number;
+  chargebackCents?: number;
+  netCents?: number;
+  status: 'paid' | 'pending' | 'refunded' | 'expired' | 'canceled' | 'cancelled';
   createdAt: string;
   environment?: 'test' | 'live';
   tickets: {
@@ -35,6 +39,11 @@ export interface Order {
     status: 'valid' | 'checked_in' | 'cancelled';
   }[];
   items?: any[];
+}
+
+export function getOrderNetCents(order: Pick<Order, 'totalCents' | 'refundedCents' | 'chargebackCents' | 'netCents'>): number {
+  if (typeof order.netCents === 'number') return Math.max(0, order.netCents);
+  return Math.max(0, (order.totalCents || 0) - (order.refundedCents || 0) - (order.chargebackCents || 0));
 }
 
 export interface SessionCapacity {
@@ -60,6 +69,17 @@ export interface Coupon {
   totalDiscountGrantedCents: number;
   validUntil: string;
   isActive: boolean;
+  isGiftCard?: boolean;
+  initialAmountCents?: number;
+  remainingAmountCents?: number;
+  buyerName?: string;
+  buyerEmail?: string;
+  recipientName?: string;
+  recipientEmail?: string;
+  personalMessage?: string;
+  deliveryMode?: 'self' | 'recipient';
+  sourceOrderNumber?: string;
+  createdAt?: string;
 }
 
 export interface ScanLog {
@@ -77,48 +97,51 @@ export interface ScanLog {
 export const INITIAL_FESTIVALS: Festival[] = [
   {
     id: 'gent',
+    city: 'Gent',
     name: 'Gents Whisky Festival',
-    edition: 'Gent 2026',
+    edition: '26e Editie (2027)',
     location: 'De Oude Vismijn Gent',
-    dates: '2, 3 en 4 okt 2026',
+    dates: '1 en 2 oktober 2027',
     status: 'live',
     statusLabel: 'Verkoop actief',
     revenueCents: 0,
     ticketsSold: 0,
-    ticketsTotal: 2360,
+    ticketsTotal: 2475,
     vipStatus: 'Vroegboeking actief',
     vipSold: 0,
-    vipTotal: 450,
+    vipTotal: 550,
   },
   {
     id: 'denhaag',
+    city: 'Den Haag',
     name: 'International Whisky Festival Den Haag',
-    edition: 'Den Haag 2026',
+    edition: '26e Editie (2027)',
     location: 'Grote Kerk Den Haag',
-    dates: '13, 14 en 15 nov 2026',
+    dates: '12, 13 en 14 november 2027',
     status: 'live',
     statusLabel: 'Verkoop actief',
     revenueCents: 0,
     ticketsSold: 0,
-    ticketsTotal: 7663,
+    ticketsTotal: 7840,
     vipStatus: 'Verkoop actief',
     vipSold: 0,
     vipTotal: 850,
   },
   {
     id: 'amsterdam',
-    name: 'Whisky Weekend Amsterdam',
-    edition: 'Amsterdam 2027',
+    city: 'Amsterdam',
+    name: 'Amsterdam Whisky Festival',
+    edition: 'Editie 2027',
     location: 'De Hallen Amsterdam',
-    dates: '15, 16 en 17 jan 2027',
-    status: 'earlybird',
-    statusLabel: 'In voorbereiding',
+    dates: 'Zaterdag 16 januari 2027',
+    status: 'live',
+    statusLabel: 'Verkoop actief',
     revenueCents: 0,
     ticketsSold: 0,
-    ticketsTotal: 2860,
-    vipStatus: 'Bij start verkoop',
+    ticketsTotal: 1320,
+    vipStatus: 'Verkoop actief',
     vipSold: 0,
-    vipTotal: 500,
+    vipTotal: 560,
   },
 ];
 
@@ -160,12 +183,12 @@ export const INITIAL_SESSIONS: SessionCapacity[] = [
     category: 'regulier',
   },
 
-  // Den Haag (Actief — 13 t/m 15 november 2026)
+  // Den Haag (Actief — 12 t/m 14 november 2027)
   {
     id: 'dh-vrij-vip',
     city: 'denhaag',
-    name: 'VIP Sessie — Vrijdagmiddag',
-    day: 'Vrijdag 13 november 2026',
+    name: 'VIP Sessie - Vrijdagmiddag',
+    day: 'Vrijdag 12 november 2027',
     time: '13:00 - 17:00',
     sold: 0,
     max: 850,
@@ -176,7 +199,7 @@ export const INITIAL_SESSIONS: SessionCapacity[] = [
     id: 'dh-vrij-avond',
     city: 'denhaag',
     name: 'Entree Vrijdagavond',
-    day: 'Vrijdag 13 november 2026',
+    day: 'Vrijdag 12 november 2027',
     time: '19:00 - 23:00',
     sold: 0,
     max: 1250,
@@ -187,7 +210,7 @@ export const INITIAL_SESSIONS: SessionCapacity[] = [
     id: 'dh-zat-middag',
     city: 'denhaag',
     name: 'Entree Zaterdagmiddag',
-    day: 'Zaterdag 14 november 2026',
+    day: 'Zaterdag 13 november 2027',
     time: '13:00 - 17:00',
     sold: 0,
     max: 1250,
@@ -198,7 +221,7 @@ export const INITIAL_SESSIONS: SessionCapacity[] = [
     id: 'dh-zat-avond',
     city: 'denhaag',
     name: 'Entree Zaterdagavond',
-    day: 'Zaterdag 14 november 2026',
+    day: 'Zaterdag 13 november 2027',
     time: '19:00 - 23:00',
     sold: 0,
     max: 1250,
@@ -209,7 +232,7 @@ export const INITIAL_SESSIONS: SessionCapacity[] = [
     id: 'dh-zon-middag',
     city: 'denhaag',
     name: 'Entree Zondagmiddag',
-    day: 'Zondag 15 november 2026',
+    day: 'Zondag 14 november 2027',
     time: '13:00 - 17:00',
     sold: 0,
     max: 1250,
@@ -217,37 +240,26 @@ export const INITIAL_SESSIONS: SessionCapacity[] = [
     category: 'regulier',
   },
 
-  // Amsterdam (In voorbereiding)
-  {
-    id: 'ams-vrij-avond',
-    city: 'amsterdam',
-    name: 'Openingsavond Vrijdag',
-    day: 'Vrijdag 2 oktober 2026',
-    time: '18:30 - 22:30',
-    sold: 0,
-    max: 1400,
-    isSoldOut: false,
-    category: 'regulier',
-  },
+  // Amsterdam (Actief — Zaterdag 16 januari 2027)
   {
     id: 'ams-zat-middag',
     city: 'amsterdam',
-    name: 'Zaterdagmiddag Sessie',
-    day: 'Zaterdag 3 oktober 2026',
+    name: 'Entree Zaterdagmiddag',
+    day: 'Zaterdag 16 januari 2027',
     time: '13:00 - 17:00',
     sold: 0,
-    max: 1400,
+    max: 560,
     isSoldOut: false,
     category: 'regulier',
   },
   {
-    id: 'ams-zon-middag',
+    id: 'ams-zat-avond',
     city: 'amsterdam',
-    name: 'Zondagmiddag Finale',
-    day: 'Zondag 4 oktober 2026',
-    time: '13:00 - 17:00',
+    name: 'Entree Zaterdagavond',
+    day: 'Zaterdag 16 januari 2027',
+    time: '19:00 - 23:00',
     sold: 0,
-    max: 1400,
+    max: 560,
     isSoldOut: false,
     category: 'regulier',
   },

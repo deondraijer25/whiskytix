@@ -265,11 +265,18 @@ export const OrderDetailDrawer: React.FC<OrderDetailDrawerProps> = ({ order, cit
   };
 
   const handleDownloadPdf = () => {
-    showToast(`PDF E-Ticket (#${order.orderNumber}) wordt geopend...`);
-    const firstTicket = effectiveTickets[0];
-    const code = firstTicket ? firstTicket.code.replace('#', '') : 'WF1861';
-    const session = firstTicket ? firstTicket.session : 'VIP Sessie';
-    window.open(`/api/tickets/${encodeURIComponent(code)}/pdf?city=${resolvedCityKey}&name=${encodeURIComponent(order.customerName)}&title=${encodeURIComponent(session)}&orderNumber=${encodeURIComponent(order.orderNumber)}`, '_blank');
+    const activeTickets = effectiveTickets.filter((t) => t.status !== 'cancelled' && t.status !== 'swapped');
+    const cleanOrderNum = (order.orderNumber || '').replace(/^#+/, '').trim();
+    if (!cleanOrderNum) {
+      showToast('Geen geldig bestelnummer gevonden voor PDF-download.');
+      return;
+    }
+    const countLabel = activeTickets.length > 0 ? `${activeTickets.length} e-ticket(s)` : 'e-tickets';
+    showToast(`Bundel-PDF (#${cleanOrderNum}, ${countLabel}) wordt geopend...`);
+    window.open(
+      `/api/orders/${encodeURIComponent(cleanOrderNum)}/pdf?city=${encodeURIComponent(resolvedCityKey)}&name=${encodeURIComponent(order.customerName)}&onlyOrder=true`,
+      '_blank'
+    );
   };
 
   const handleRefund = async () => {
@@ -590,6 +597,18 @@ export const OrderDetailDrawer: React.FC<OrderDetailDrawerProps> = ({ order, cit
                 € {(order.totalCents / 100).toFixed(2).replace('.', ',')}
               </span>
             </div>
+            {((order.refundedCents || 0) + (order.chargebackCents || 0)) > 0 && (
+              <div className="mt-2 pt-2 border-t border-[#c1d4ce] space-y-1 text-xs">
+                <div className="flex items-center justify-between text-rose-700 font-extrabold">
+                  <span>Terugbetaald via Mollie:</span>
+                  <span>- € {(((order.refundedCents || 0) + (order.chargebackCents || 0)) / 100).toFixed(2).replace('.', ',')}</span>
+                </div>
+                <div className="flex items-center justify-between text-[#1D1C1A] font-extrabold">
+                  <span>Netto ontvangen:</span>
+                  <span>€ {(Math.max(0, order.totalCents - (order.refundedCents || 0) - (order.chargebackCents || 0)) / 100).toFixed(2).replace('.', ',')}</span>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Uitgegeven E-Tickets Breakdown */}

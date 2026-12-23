@@ -32,9 +32,9 @@ html, body, button, input, select, textarea {
   }
 }
 
-/* Den Haag Letterpress Tactile Button */
+/* Festival Letterpress Tactile Button (adapts automatically via --city-primary inside Festival Hubs) */
 .btn-letterpress {
-  background-color: #006448;
+  background-color: var(--city-primary, #006448);
   color: #FAF7F2;
   border: 2px solid #1D1C1A;
   box-shadow: 4px 4px 0px rgba(29, 28, 26, 0.9);
@@ -83,7 +83,7 @@ html, body, button, input, select, textarea {
   cursor: pointer;
 }
 .btn-letterpress-outline:hover:not(:disabled) {
-  background-color: #d8e7e2;
+  background-color: var(--city-light, #d8e7e2);
   transform: translate(-1px, -1px);
   box-shadow: 4px 4px 0px rgba(29, 28, 26, 0.9);
 }

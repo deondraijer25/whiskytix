@@ -99,7 +99,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
     },
     {
       id: 'amsterdam',
-      label: 'Whisky Weekend Amsterdam',
+      label: 'Amsterdam Whisky Festival',
       shortLabel: 'Amsterdam',
       subtitle: 'De Hallen Amsterdam',
       path: '/admin/festival/amsterdam',

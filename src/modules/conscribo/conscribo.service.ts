@@ -113,6 +113,7 @@ export interface IwsConscriboStats {
   byType: Record<string, number>;
   byPaymentMethod: Record<string, number>;
   lastSyncedAt: string;
+  claimsDbWarning?: string | null;
 }
 
 const REQUESTED_FIELDS = [
@@ -524,6 +525,31 @@ export class ConscriboService {
     };
   }
 
+  private static lastClaimsDbWarning: string | null = null;
+
+  private static synthesizeClaimFromConscriboIwf2027(m: IwsConscriboMember): IwsFestivalClaim | null {
+    const raw = String(m.iwf2027 || '').trim();
+    if (!raw) return null;
+    const lower = raw.toLowerCase();
+    const festId: 'denhaag' | 'gent' | 'amsterdam' =
+      lower.includes('gent') ? 'gent' : lower.includes('amsterdam') ? 'amsterdam' : 'denhaag';
+    const orderMatch = raw.match(/#?WF-\d{4}-[A-Z0-9-]+/i);
+    const orderNumber = orderMatch
+      ? (orderMatch[0].startsWith('#') ? orderMatch[0] : `#${orderMatch[0]}`)
+      : raw;
+    const disc = getIwsDiscountForFestival(festId);
+    return {
+      lidnummer: normalizeIwsLidnummer(m.lidnummer) || m.lidnummer,
+      festivalId: festId,
+      festivalName: getFestivalDisplayName(festId),
+      orderNumber,
+      discountCents: disc.discountCents,
+      customerEmail: m.email || undefined,
+      customerName: m.volledigeNaam || undefined,
+      claimedAt: new Date().toISOString(),
+    };
+  }
+
   /**
    * Synchronize cross-festival claims from PostgreSQL/Supabase into memory & local disk
    */
@@ -538,7 +564,10 @@ export class ConscriboService {
     syncClaimsInFlight = (async () => {
       try {
         const ready = await ensureClaimsDbReady();
-        if (!ready) return;
+        if (!ready) {
+          this.lastClaimsDbWarning = 'Ticketclaims konden tijdelijk niet uit de database worden geladen. Geclaimde status wordt waar mogelijk uit Conscribo getoond.';
+          return;
+        }
 
         const rows = await queryClient.unsafe('SELECT * FROM iws_festival_claims ORDER BY claimed_at DESC');
         if (Array.isArray(rows)) {
@@ -558,10 +587,12 @@ export class ConscriboService {
             });
           }
           lastClaimsDbSyncAt = Date.now();
+          this.lastClaimsDbWarning = null;
           saveClaimsStore();
         }
       } catch (err) {
         console.warn('[ConscriboService] DB syncClaims fallback to local store:', err);
+        this.lastClaimsDbWarning = 'Databaseverbinding voor IWS-claims was tijdelijk onderbroken. Geclaimde status wordt aangevuld vanuit Conscribo.';
       } finally {
         syncClaimsInFlight = null;
       }
@@ -1226,9 +1257,11 @@ export class ConscriboService {
     const mergedMap = new Map<string, IwsConscriboMember>();
     for (const m of baseMembers) {
       const key = normalizeIwsLidnummer(m.lidnummer) || m.lidnummer;
+      const dbClaim = memoryClaims.get(key) || null;
+      const fallbackClaim = !dbClaim ? this.synthesizeClaimFromConscriboIwf2027(m) : null;
       mergedMap.set(key, {
         ...m,
-        claim: memoryClaims.get(key) || null,
+        claim: dbClaim || fallbackClaim,
       });
     }
     for (const [key, manual] of memoryManualMembers.entries()) {
@@ -1305,6 +1338,7 @@ export class ConscriboService {
       byType,
       byPaymentMethod,
       lastSyncedAt: new Date().toISOString(),
+      claimsDbWarning: this.lastClaimsDbWarning,
     };
 
     this.cachedStats = stats;

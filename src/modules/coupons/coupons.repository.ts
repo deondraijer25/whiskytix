@@ -21,6 +21,42 @@ export interface StoredCoupon {
   totalDiscountGrantedCents: number;
   validUntil: string;
   isActive: boolean;
+  isGiftCard?: boolean;
+  initialAmountCents?: number;
+  remainingAmountCents?: number;
+  buyerName?: string;
+  buyerEmail?: string;
+  recipientName?: string;
+  recipientEmail?: string;
+  personalMessage?: string;
+  deliveryMode?: 'self' | 'recipient';
+  sourceOrderNumber?: string;
+  createdAt?: string;
+}
+
+export interface GiftCardTransaction {
+  id: string;
+  code: string;
+  orderNumber?: string | null;
+  festivalId?: string | null;
+  type: 'issued' | 'redeemed' | 'refunded' | 'manual';
+  amountCents: number;
+  balanceAfterCents: number;
+  createdAt: string;
+}
+
+const GIFT_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+export function generateGiftCardCode(): string {
+  const pickBlock = (len: number) => {
+    const bytes = crypto.randomBytes(len);
+    let out = '';
+    for (let i = 0; i < len; i++) {
+      out += GIFT_CODE_ALPHABET[bytes[i] % GIFT_CODE_ALPHABET.length];
+    }
+    return out;
+  };
+  return `WF-GIFT-${pickBlock(4)}-${pickBlock(4)}`;
 }
 
 const isVercel = process.env.VERCEL === '1' || process.env.AWS_LAMBDA_FUNCTION_NAME !== undefined;
@@ -77,17 +113,36 @@ function mapDbRowToCoupon(row: any): StoredCoupon {
       validUntilStr = d.toISOString().slice(0, 10);
     }
   }
+  const isGiftCard = Boolean(row.is_gift_card);
+  const rawValue = Number(row.discount_value) || 0;
+  const initialAmountCents = isGiftCard
+    ? (row.initial_amount_cents != null ? Number(row.initial_amount_cents) : rawValue)
+    : undefined;
+  const remainingAmountCents = isGiftCard
+    ? (row.remaining_amount_cents != null ? Number(row.remaining_amount_cents) : rawValue)
+    : undefined;
   return {
     id: String(row.id),
     code: String(row.code || '').toUpperCase().trim(),
     city: normalizeCityDisplay(row.festival_id),
     type: row.discount_type === 'fixed_amount' ? 'fixed_amount' : 'percentage',
-    value: Number(row.discount_value) || 0,
+    value: isGiftCard && remainingAmountCents != null ? remainingAmountCents : rawValue,
     usedCount: Number(row.current_uses) || 0,
     maxUses: Number(row.max_uses) || 500,
-    totalDiscountGrantedCents: Number(row.total_discount_granted_cents || row.min_order_cents) || 0,
+    totalDiscountGrantedCents: Number(row.total_discount_granted_cents) || 0,
     validUntil: validUntilStr,
     isActive: Boolean(row.is_active),
+    isGiftCard,
+    initialAmountCents,
+    remainingAmountCents,
+    buyerName: row.buyer_name || undefined,
+    buyerEmail: row.buyer_email || undefined,
+    recipientName: row.recipient_name || undefined,
+    recipientEmail: row.recipient_email || undefined,
+    personalMessage: row.personal_message || undefined,
+    deliveryMode: row.delivery_mode === 'recipient' ? 'recipient' : isGiftCard ? 'self' : undefined,
+    sourceOrderNumber: row.source_order_number || undefined,
+    createdAt: row.created_at ? new Date(row.created_at).toISOString() : undefined,
   };
 }
 
@@ -96,6 +151,32 @@ async function ensureDbTableReady(): Promise<boolean> {
     const status = await checkDbConnection();
     if (!status.ok) return false;
     if (!dbTableInitialized) {
+      // Idempotent schema extension for Gift Cards with automatic remaining balance
+      await queryClient.unsafe(`
+        ALTER TABLE discount_codes ADD COLUMN IF NOT EXISTS is_gift_card BOOLEAN NOT NULL DEFAULT false;
+        ALTER TABLE discount_codes ADD COLUMN IF NOT EXISTS initial_amount_cents INTEGER;
+        ALTER TABLE discount_codes ADD COLUMN IF NOT EXISTS remaining_amount_cents INTEGER;
+        ALTER TABLE discount_codes ADD COLUMN IF NOT EXISTS buyer_name TEXT;
+        ALTER TABLE discount_codes ADD COLUMN IF NOT EXISTS buyer_email TEXT;
+        ALTER TABLE discount_codes ADD COLUMN IF NOT EXISTS recipient_name TEXT;
+        ALTER TABLE discount_codes ADD COLUMN IF NOT EXISTS recipient_email TEXT;
+        ALTER TABLE discount_codes ADD COLUMN IF NOT EXISTS personal_message TEXT;
+        ALTER TABLE discount_codes ADD COLUMN IF NOT EXISTS delivery_mode TEXT DEFAULT 'self';
+        ALTER TABLE discount_codes ADD COLUMN IF NOT EXISTS source_order_number TEXT;
+        ALTER TABLE discount_codes ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT NOW();
+        CREATE TABLE IF NOT EXISTS gift_card_transactions (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          discount_code_id UUID REFERENCES discount_codes(id) ON DELETE SET NULL,
+          code TEXT NOT NULL,
+          order_number TEXT,
+          festival_id TEXT,
+          type TEXT NOT NULL,
+          amount_cents INTEGER NOT NULL,
+          balance_after_cents INTEGER NOT NULL,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS gift_card_tx_code_idx ON gift_card_transactions (code);
+      `);
       for (const def of DEFAULT_COUPONS) {
         const parsedValidUntil = new Date(`${def.validUntil}T23:59:59Z`);
         const validUntilIso = isNaN(parsedValidUntil.getTime())
@@ -208,13 +289,13 @@ export class CouponsRepository {
 
     inFlightCouponsSync = (async () => {
       try {
+        await ensureDbTableReady();
         const rows = await queryClient.unsafe(
-          'SELECT * FROM discount_codes ORDER BY valid_until ASC NULLS LAST, code ASC'
+          'SELECT * FROM discount_codes ORDER BY created_at DESC NULLS LAST, valid_until ASC NULLS LAST, code ASC'
         );
 
         if (Array.isArray(rows)) {
           memoryCoupons.clear();
-          DEFAULT_COUPONS.forEach((c) => memoryCoupons.set(c.code.toUpperCase(), { ...c }));
           for (const r of rows) {
             const mapped = mapDbRowToCoupon(r);
             if (mapped.code) {
@@ -227,7 +308,11 @@ export class CouponsRepository {
           }
         }
       } catch (err) {
-        console.warn('[CouponsRepository] DB sync fallback to local memory:', err);
+        console.warn('[CouponsRepository] DB sync failed:', err);
+        const requireDb = isVercel || Boolean(process.env.DATABASE_URL);
+        if (requireDb && lastCouponsSyncAt === 0) {
+          throw err;
+        }
       } finally {
         inFlightCouponsSync = null;
       }
@@ -364,6 +449,266 @@ export class CouponsRepository {
     return coupon;
   }
 
+  /**
+   * Idempotently issues a new Gift Card (Cadeaubon) with automatic remaining balance.
+   * If a gift card was already issued for sourceOrderNumber, returns the existing record.
+   */
+  static async createGiftCard(input: {
+    amountCents: number;
+    city?: string;
+    buyerName?: string;
+    buyerEmail?: string;
+    recipientName?: string;
+    recipientEmail?: string;
+    personalMessage?: string;
+    deliveryMode?: 'self' | 'recipient';
+    sourceOrderNumber?: string;
+    validUntil?: string;
+    code?: string;
+    txType?: 'issued' | 'manual';
+  }): Promise<StoredCoupon> {
+    const amountCents = Math.max(100, Math.round(Number(input.amountCents) || 0));
+    const cityLabel = normalizeCityDisplay(input.city || 'Alle Festivals');
+    const cleanOrderNum = input.sourceOrderNumber ? String(input.sourceOrderNumber).trim() : undefined;
+
+    // 1. Idempotency guard on sourceOrderNumber
+    if (cleanOrderNum) {
+      const existing = await this.getBySourceOrderNumber(cleanOrderNum);
+      if (existing) {
+        return existing;
+      }
+    }
+
+    // Default 2 years validity
+    const defaultExpiry = new Date();
+    defaultExpiry.setFullYear(defaultExpiry.getFullYear() + 2);
+    const validUntilStr = input.validUntil || defaultExpiry.toISOString().slice(0, 10);
+    const validUntilIso = `${validUntilStr}T23:59:59.000Z`;
+    const deliveryMode: 'self' | 'recipient' =
+      input.deliveryMode === 'recipient' && input.recipientEmail ? 'recipient' : 'self';
+
+    let cleanCode = (input.code || '').trim().toUpperCase();
+    if (!cleanCode) {
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const candidate = generateGiftCardCode();
+        if (!memoryCoupons.has(candidate)) {
+          cleanCode = candidate;
+          break;
+        }
+      }
+      if (!cleanCode) cleanCode = generateGiftCardCode();
+    }
+
+    const requireDb = isVercel || Boolean(process.env.DATABASE_URL);
+    try {
+      const ready = await ensureDbTableReady();
+      if (ready) {
+        const rows = await queryClient`
+          INSERT INTO discount_codes (
+            code,
+            festival_id,
+            discount_type,
+            discount_value,
+            max_uses,
+            current_uses,
+            total_discount_granted_cents,
+            valid_until,
+            is_active,
+            is_gift_card,
+            initial_amount_cents,
+            remaining_amount_cents,
+            buyer_name,
+            buyer_email,
+            recipient_name,
+            recipient_email,
+            personal_message,
+            delivery_mode,
+            source_order_number
+          )
+          VALUES (
+            ${cleanCode},
+            ${cityLabel},
+            'fixed_amount',
+            ${amountCents},
+            999,
+            0,
+            0,
+            ${validUntilIso},
+            true,
+            true,
+            ${amountCents},
+            ${amountCents},
+            ${input.buyerName || null},
+            ${input.buyerEmail ? input.buyerEmail.trim().toLowerCase() : null},
+            ${input.recipientName || null},
+            ${input.recipientEmail ? input.recipientEmail.trim().toLowerCase() : null},
+            ${input.personalMessage ? input.personalMessage.trim().slice(0, 250) : null},
+            ${deliveryMode},
+            ${cleanOrderNum || null}
+          )
+          RETURNING *
+        `;
+        if (rows.length > 0) {
+          const saved = mapDbRowToCoupon(rows[0]);
+          memoryCoupons.set(saved.code, saved);
+          lastCouponsSyncAt = Date.now();
+          await queryClient`
+            INSERT INTO gift_card_transactions (
+              discount_code_id, code, order_number, festival_id, type, amount_cents, balance_after_cents
+            )
+            VALUES (
+              ${saved.id},
+              ${saved.code},
+              ${cleanOrderNum || null},
+              ${cityLabel},
+              ${input.txType || 'issued'},
+              ${amountCents},
+              ${amountCents}
+            )
+          `.catch(() => {});
+          if (!isVercel) {
+            saveCouponsStore();
+          }
+          return saved;
+        }
+      }
+      if (requireDb) {
+        throw new Error('Kon cadeaubon niet opslaan in database.');
+      }
+    } catch (err) {
+      console.error('[CouponsRepository] createGiftCard DB insert failed:', err);
+      if (requireDb) throw err;
+    }
+
+    const fallback: StoredCoupon = {
+      id: crypto.randomUUID(),
+      code: cleanCode,
+      city: cityLabel,
+      type: 'fixed_amount',
+      value: amountCents,
+      usedCount: 0,
+      maxUses: 999,
+      totalDiscountGrantedCents: 0,
+      validUntil: validUntilStr,
+      isActive: true,
+      isGiftCard: true,
+      initialAmountCents: amountCents,
+      remainingAmountCents: amountCents,
+      buyerName: input.buyerName,
+      buyerEmail: input.buyerEmail?.trim().toLowerCase(),
+      recipientName: input.recipientName,
+      recipientEmail: input.recipientEmail?.trim().toLowerCase(),
+      personalMessage: input.personalMessage?.trim().slice(0, 250),
+      deliveryMode,
+      sourceOrderNumber: cleanOrderNum,
+      createdAt: new Date().toISOString(),
+    };
+    memoryCoupons.set(cleanCode, fallback);
+    saveCouponsStore();
+    return fallback;
+  }
+
+  static async getBySourceOrderNumber(orderNumber: string): Promise<StoredCoupon | undefined> {
+    if (!orderNumber) return undefined;
+    const clean = orderNumber.trim();
+    const withHash = clean.startsWith('#') ? clean : `#${clean}`;
+    const withoutHash = clean.replace(/^#+/, '');
+
+    for (const c of memoryCoupons.values()) {
+      if (
+        c.isGiftCard &&
+        c.sourceOrderNumber &&
+        (c.sourceOrderNumber === clean ||
+          c.sourceOrderNumber === withHash ||
+          c.sourceOrderNumber.replace(/^#+/, '') === withoutHash)
+      ) {
+        return c;
+      }
+    }
+
+    try {
+      const ready = await ensureDbTableReady();
+      if (ready) {
+        const rows = await queryClient`
+          SELECT * FROM discount_codes
+          WHERE is_gift_card = true
+            AND (source_order_number = ${withHash} OR source_order_number = ${withoutHash})
+          LIMIT 1
+        `;
+        if (Array.isArray(rows) && rows.length > 0) {
+          const mapped = mapDbRowToCoupon(rows[0]);
+          memoryCoupons.set(mapped.code, mapped);
+          return mapped;
+        }
+      }
+    } catch (err) {
+      console.warn('[CouponsRepository] getBySourceOrderNumber failed:', err);
+    }
+    return undefined;
+  }
+
+  static async getTransactions(code: string): Promise<GiftCardTransaction[]> {
+    const clean = (code || '').trim().toUpperCase();
+    if (!clean) return [];
+    try {
+      const ready = await ensureDbTableReady();
+      if (ready) {
+        const rows = await queryClient`
+          SELECT * FROM gift_card_transactions
+          WHERE UPPER(code) = ${clean}
+          ORDER BY created_at DESC
+        `;
+        return (rows || []).map((r: any) => ({
+          id: String(r.id),
+          code: String(r.code),
+          orderNumber: r.order_number || null,
+          festivalId: r.festival_id || null,
+          type: (r.type || 'redeemed') as GiftCardTransaction['type'],
+          amountCents: Number(r.amount_cents) || 0,
+          balanceAfterCents: Number(r.balance_after_cents) || 0,
+          createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
+        }));
+      }
+    } catch (err) {
+      console.warn('[CouponsRepository] getTransactions failed:', err);
+    }
+    return [];
+  }
+
+  static async listGiftCardsForEmail(email: string): Promise<StoredCoupon[]> {
+    const cleanEmail = (email || '').trim().toLowerCase();
+    if (!cleanEmail) return [];
+
+    try {
+      const ready = await ensureDbTableReady();
+      if (ready) {
+        const rows = await queryClient`
+          SELECT * FROM discount_codes
+          WHERE is_gift_card = true
+            AND (LOWER(COALESCE(buyer_email, '')) = ${cleanEmail} OR LOWER(COALESCE(recipient_email, '')) = ${cleanEmail})
+          ORDER BY created_at DESC
+        `;
+        if (Array.isArray(rows)) {
+          const mapped = rows.map(mapDbRowToCoupon);
+          for (const c of mapped) memoryCoupons.set(c.code, c);
+          return mapped;
+        }
+      }
+    } catch (err) {
+      console.warn('[CouponsRepository] listGiftCardsForEmail DB lookup failed:', err);
+    }
+
+    // Fallback to in-memory cache
+    return Array.from(memoryCoupons.values())
+      .filter(
+        (c) =>
+          c.isGiftCard &&
+          ((c.buyerEmail || '').toLowerCase() === cleanEmail ||
+            (c.recipientEmail || '').toLowerCase() === cleanEmail)
+      )
+      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  }
+
   static async toggleActive(idOrCode: string, isActive: boolean): Promise<StoredCoupon | null> {
     const clean = (idOrCode || '').trim();
     if (!clean) return null;
@@ -464,7 +809,11 @@ export class CouponsRepository {
     festivalId?: string
   ): Promise<{
     valid: boolean;
+    id?: string;
     isIwsMember?: boolean;
+    isGiftCard?: boolean;
+    initialAmountCents?: number;
+    remainingAmountCents?: number;
     lidnummer?: string;
     memberName?: string;
     code?: string;
@@ -475,32 +824,93 @@ export class CouponsRepository {
   }> {
     const code = (rawCode || '').trim().toUpperCase();
     if (!code) {
-      return { valid: false, message: 'Voer een kortingscode of IWS-lidnummer in.' };
+      return { valid: false, message: 'Voer een kortingscode, cadeauboncode of IWS-lidnummer in.' };
     }
 
-    // 1. Check PostgreSQL / Supabase database FIRST so any custom code created by the client
-    // (including custom WS-... or updated NEW10 codes) always takes priority!
+    // 1. Check PostgreSQL / Supabase database FIRST so any custom code or gift card always takes priority
     const coupon = await this.getByCode(code);
 
     if (coupon) {
+      if (coupon.isGiftCard) {
+        const remainingCents =
+          coupon.remainingAmountCents != null ? coupon.remainingAmountCents : coupon.value;
+        const initialCents =
+          coupon.initialAmountCents != null ? coupon.initialAmountCents : coupon.value;
+
+        if (remainingCents <= 0) {
+          return {
+            valid: false,
+            isGiftCard: true,
+            code: coupon.code,
+            initialAmountCents: initialCents,
+            remainingAmountCents: 0,
+            message: 'Het saldo van deze cadeaubon is volledig besteed.',
+          };
+        }
+
+        if (!coupon.isActive) {
+          return {
+            valid: false,
+            isGiftCard: true,
+            code: coupon.code,
+            message: 'Deze cadeaubon is momenteel gepauzeerd of niet actief.',
+          };
+        }
+
+        if (!cityMatchesFestival(coupon.city, festivalId)) {
+          return {
+            valid: false,
+            isGiftCard: true,
+            code: coupon.code,
+            message: `Deze cadeaubon is alleen geldig voor ${coupon.city}.`,
+          };
+        }
+
+        if (coupon.validUntil) {
+          const expiry = new Date(coupon.validUntil + 'T23:59:59');
+          if (!isNaN(expiry.getTime()) && new Date() > expiry) {
+            return {
+              valid: false,
+              isGiftCard: true,
+              code: coupon.code,
+              message: 'Deze cadeaubon is verlopen.',
+            };
+          }
+        }
+
+        const eurAmount = remainingCents / 100;
+        return {
+          valid: true,
+          id: coupon.id,
+          code: coupon.code,
+          isGiftCard: true,
+          type: 'fixed_amount',
+          value: eurAmount,
+          valueCents: remainingCents,
+          initialAmountCents: initialCents,
+          remainingAmountCents: remainingCents,
+          message: `Cadeaubon ${coupon.code} actief: € ${eurAmount.toFixed(2).replace('.', ',')} tegoed beschikbaar (restsaldo blijft bewaard).`,
+        };
+      }
+
       if (!coupon.isActive) {
         return {
           valid: false,
-          message: '✗ Deze kortingscode is momenteel gepauzeerd of niet meer actief.',
+          message: 'Deze kortingscode is momenteel gepauzeerd of niet meer actief.',
         };
       }
 
       if (!cityMatchesFestival(coupon.city, festivalId)) {
         return {
           valid: false,
-          message: `✗ Deze kortingscode is alleen geldig voor ${coupon.city}.`,
+          message: `Deze kortingscode is alleen geldig voor ${coupon.city}.`,
         };
       }
 
       if (coupon.maxUses > 0 && coupon.usedCount >= coupon.maxUses) {
         return {
           valid: false,
-          message: '✗ Deze kortingscode heeft het maximale aantal gebruiksmomenten bereikt.',
+          message: 'Deze kortingscode heeft het maximale aantal gebruiksmomenten bereikt.',
         };
       }
 
@@ -509,7 +919,7 @@ export class CouponsRepository {
         if (!isNaN(expiry.getTime()) && new Date() > expiry) {
           return {
             valid: false,
-            message: '✗ Deze kortingscode is verlopen.',
+            message: 'Deze kortingscode is verlopen.',
           };
         }
       }
@@ -518,33 +928,24 @@ export class CouponsRepository {
         const entreeOnlyNote = coupon.code === 'NEW10' ? ' op entreetickets' : '';
         return {
           valid: true,
+          id: coupon.id,
           code: coupon.code,
           type: 'percentage',
           value: coupon.value,
-          message: `✓ Kortingscode ${coupon.code} toegepast: ${coupon.value}% korting${entreeOnlyNote} verwerkt.`,
+          message: `Kortingscode ${coupon.code} toegepast: ${coupon.value}% korting${entreeOnlyNote} verwerkt.`,
         };
       } else {
         const eurAmount = coupon.value / 100;
         return {
           valid: true,
+          id: coupon.id,
           code: coupon.code,
           type: 'fixed_amount',
           value: eurAmount,
           valueCents: coupon.value,
-          message: `✓ Kortingscode ${coupon.code} toegepast: €${eurAmount.toFixed(2).replace('.', ',')} korting verwerkt.`,
+          message: `Kortingscode ${coupon.code} toegepast: € ${eurAmount.toFixed(2).replace('.', ',')} korting verwerkt.`,
         };
       }
-    }
-
-    if (code === 'GIFT-50' || code === 'CADEAU-50') {
-      return {
-        valid: true,
-        code,
-        type: 'fixed_amount',
-        value: 50,
-        valueCents: 5000,
-        message: '✓ Cadeaubon toegepast: €50,00 korting verwerkt.',
-      };
     }
 
     // 2. Live Conscribo IWS Membership & Cross-Festival 1x Free Ticket Validation
@@ -671,18 +1072,79 @@ export class CouponsRepository {
     return { valid: false, message: '✗ Ongeldige code of lidnummer. Probeer het opnieuw.' };
   }
 
-  static async recordRedemption(rawCode: string, discountGrantedCents: number): Promise<void> {
+  static async recordRedemption(
+    rawCode: string,
+    discountGrantedCents: number,
+    context?: { orderNumber?: string; festivalId?: string }
+  ): Promise<StoredCoupon | null> {
     const code = (rawCode || '').trim().toUpperCase();
-    if (!code || discountGrantedCents <= 0) return;
+    const usedCents = Math.round(discountGrantedCents);
+    if (!code || usedCents <= 0) return null;
 
     try {
       const ready = await ensureDbTableReady();
       if (ready) {
+        const existingRows = await queryClient`
+          SELECT * FROM discount_codes WHERE UPPER(code) = ${code} LIMIT 1
+        `;
+        if (existingRows.length > 0 && Boolean(existingRows[0].is_gift_card)) {
+          // Idempotency check: never double-deduct the same gift card for the same orderNumber
+          if (context?.orderNumber) {
+            const dup = await queryClient`
+              SELECT id FROM gift_card_transactions
+              WHERE UPPER(code) = ${code}
+                AND order_number = ${context.orderNumber}
+                AND type = 'redeemed'
+              LIMIT 1
+            `;
+            if (dup.length > 0) {
+              const current = mapDbRowToCoupon(existingRows[0]);
+              memoryCoupons.set(code, current);
+              return current;
+            }
+          }
+
+          const rows = await queryClient`
+            UPDATE discount_codes
+            SET
+              current_uses = current_uses + 1,
+              total_discount_granted_cents = COALESCE(total_discount_granted_cents, 0) + ${usedCents},
+              remaining_amount_cents = GREATEST(0, COALESCE(remaining_amount_cents, discount_value) - ${usedCents}),
+              is_active = CASE
+                WHEN GREATEST(0, COALESCE(remaining_amount_cents, discount_value) - ${usedCents}) <= 0 THEN false
+                ELSE is_active
+              END
+            WHERE UPPER(code) = ${code}
+            RETURNING *
+          `;
+          if (rows.length > 0) {
+            const updated = mapDbRowToCoupon(rows[0]);
+            memoryCoupons.set(code, updated);
+            lastCouponsSyncAt = Date.now();
+            await queryClient`
+              INSERT INTO gift_card_transactions (
+                discount_code_id, code, order_number, festival_id, type, amount_cents, balance_after_cents
+              )
+              VALUES (
+                ${updated.id},
+                ${updated.code},
+                ${context?.orderNumber || null},
+                ${context?.festivalId || null},
+                'redeemed',
+                ${usedCents},
+                ${updated.remainingAmountCents ?? 0}
+              )
+            `.catch(() => {});
+            if (!isVercel) saveCouponsStore();
+            return updated;
+          }
+        }
+
         const rows = await queryClient`
           UPDATE discount_codes
           SET
             current_uses = current_uses + 1,
-            total_discount_granted_cents = COALESCE(total_discount_granted_cents, 0) + ${Math.round(discountGrantedCents)},
+            total_discount_granted_cents = COALESCE(total_discount_granted_cents, 0) + ${usedCents},
             is_active = CASE
               WHEN max_uses IS NOT NULL AND max_uses > 0 AND (current_uses + 1) >= max_uses THEN false
               ELSE is_active
@@ -693,8 +1155,9 @@ export class CouponsRepository {
         if (rows.length > 0) {
           const updated = mapDbRowToCoupon(rows[0]);
           memoryCoupons.set(code, updated);
-          saveCouponsStore();
-          return;
+          lastCouponsSyncAt = Date.now();
+          if (!isVercel) saveCouponsStore();
+          return updated;
         }
       }
     } catch (err) {
@@ -704,12 +1167,20 @@ export class CouponsRepository {
     const coupon = memoryCoupons.get(code);
     if (coupon) {
       coupon.usedCount = (coupon.usedCount || 0) + 1;
-      coupon.totalDiscountGrantedCents = (coupon.totalDiscountGrantedCents || 0) + discountGrantedCents;
-      if (coupon.maxUses > 0 && coupon.usedCount >= coupon.maxUses) {
+      coupon.totalDiscountGrantedCents = (coupon.totalDiscountGrantedCents || 0) + usedCents;
+      if (coupon.isGiftCard) {
+        const curRem = coupon.remainingAmountCents ?? coupon.value;
+        const nextRem = Math.max(0, curRem - usedCents);
+        coupon.remainingAmountCents = nextRem;
+        coupon.value = nextRem;
+        if (nextRem <= 0) coupon.isActive = false;
+      } else if (coupon.maxUses > 0 && coupon.usedCount >= coupon.maxUses) {
         coupon.isActive = false;
       }
       memoryCoupons.set(code, coupon);
       saveCouponsStore();
+      return coupon;
     }
+    return null;
   }
 }

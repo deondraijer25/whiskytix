@@ -16,7 +16,9 @@ import { registerCheckoutRoutes } from './modules/checkout/checkout.routes.js';
 import { registerCatalogRoutes } from './modules/catalog/catalog.routes.js';
 import { registerConscriboRoutes } from './modules/conscribo/conscribo.routes.js';
 import { registerEnqueteRoutes } from './modules/ghl/enquete.routes.js';
+import { registerNewsletterRoutes } from './modules/ghl/newsletter.routes.js';
 import { startStockCleanupWorker, runStockCleanup } from './modules/orders/stock-cleanup.worker.js';
+import { reconcileMollieWithSupabase } from './modules/payments/mollie-reconcile.service.js';
 import { UsersRepository } from './modules/auth/users.repository.js';
 import { OrdersRepository } from './modules/orders/orders.repository.js';
 
@@ -90,6 +92,22 @@ export async function buildServer(): Promise<FastifyInstance> {
   server.get('/api/cron/stock-cleanup', async (request, reply) => {
     const result = await runStockCleanup();
     return reply.send({ ok: true, ...result, timestamp: new Date().toISOString() });
+  });
+
+  // Vercel Cron endpoint for 10-minute Mollie <-> Supabase live parity reconciliation
+  server.get('/api/cron/mollie-reconcile', async (request, reply) => {
+    try {
+      const query = (request.query || {}) as { limit?: string; city?: string };
+      const limit = Math.min(1000, Math.max(50, Number(query.limit) || 250));
+      const rawCity = String(query.city || 'all').toLowerCase();
+      const festivalId: 'all' | 'denhaag' | 'amsterdam' | 'gent' =
+        rawCity === 'denhaag' || rawCity === 'amsterdam' || rawCity === 'gent' ? rawCity : 'all';
+      const summary = await reconcileMollieWithSupabase({ limitPerAccount: limit, festivalId });
+      return reply.send(summary);
+    } catch (err: any) {
+      server.log.error({ err }, '[Cron mollie-reconcile] Failed');
+      return reply.status(500).send({ ok: false, error: err?.message || 'Reconciliatie mislukt' });
+    }
   });
 
   server.get('/api/health', async (request, reply) => {
@@ -367,8 +385,10 @@ export async function buildServer(): Promise<FastifyInstance> {
     }
 
     // Check if the customer has multiple paid orders for this city so bundled PDF includes all active tickets
+    // Skip cross-order merging when caller explicitly requests ?onlyOrder=true (e.g. Whiskytix admin OrderDetailDrawer)
+    const onlyOrder = query.onlyOrder === 'true' || query.onlyOrder === '1';
     let allCustomerActiveTickets: any[] = [];
-    if (order?.customerEmail) {
+    if (!onlyOrder && order?.customerEmail) {
       try {
         const customerOrders = await OrdersRepository.findOrdersByEmail(order.customerEmail, resolvedCity);
         const paidCustomerOrders = customerOrders.filter((o) => o.status === 'paid');
@@ -666,6 +686,7 @@ export async function buildServer(): Promise<FastifyInstance> {
   await registerCheckoutRoutes(server);
   await registerConscriboRoutes(server);
   await registerEnqueteRoutes(server);
+  await registerNewsletterRoutes(server);
 
   // Start background 15-minute stock hold cleanup
   startStockCleanupWorker();
