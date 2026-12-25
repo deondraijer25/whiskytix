@@ -21,6 +21,7 @@ import { startStockCleanupWorker, runStockCleanup } from './modules/orders/stock
 import { reconcileMollieWithSupabase } from './modules/payments/mollie-reconcile.service.js';
 import { UsersRepository } from './modules/auth/users.repository.js';
 import { OrdersRepository } from './modules/orders/orders.repository.js';
+import { GhlCatalogService } from './modules/ghl/ghl.catalog.service.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -277,11 +278,11 @@ export async function buildServer(): Promise<FastifyInstance> {
     const order = matched?.order;
     const ticket = matched?.ticket;
 
-    const resolvedCity = (query.city || ticket?.cityName || order?.festivalId || 'denhaag').toLowerCase();
-    const resolvedOrderNumber = (query.orderNumber || order?.orderNumber || 'WF1861').replace(/^#+/, '');
-    const resolvedAttendeeName = query.name || ticket?.attendeeName || order?.customerName || 'Deon Draijer';
+    const resolvedCity = (ticket?.cityName || order?.festivalId || query.city || 'denhaag').toLowerCase();
+    const resolvedOrderNumber = (order?.orderNumber || query.orderNumber || 'WF1861').replace(/^#+/, '');
+    const resolvedAttendeeName = ticket?.attendeeName || query.name || order?.customerName || 'Deon Draijer';
 
-    let rawSessionTitle = query.title || ticket?.sessionTitle || (order?.items && order.items[0]?.title) ||
+    let rawSessionTitle = ticket?.sessionTitle || query.title || (order?.items && order.items[0]?.title) ||
       (query.session === 'masterclass'
         ? 'ZONDAGMIDDAG + MASTERCLASS'
         : query.session === 'zaterdag_middag'
@@ -312,11 +313,24 @@ export async function buildServer(): Promise<FastifyInstance> {
     const titleLower = rawSessionTitle.toLowerCase();
     const cleanSessionTitle = rawSessionTitle.replace(/\s*(?:1[0-9]|2[0-3]):[0-5][0-9]\s*[-–—]\s*(?:1[0-9]|2[0-3]):[0-5][0-9]\s*(?:uur)?/gi, '').trim();
 
+    let crmFallbackDate = '';
+    let crmFallbackTime = '';
+    if ((!ticket?.timeStr || !ticket?.dateStr) && ticket?.ticketTypeId && /^[a-f0-9]{20,30}$/i.test(ticket.ticketTypeId)) {
+      try {
+        const cached = GhlCatalogService.getCachedTicketItem(ticket.ticketTypeId);
+        const crmItem = cached || (await GhlCatalogService.getCatalog(resolvedCity)).items.find((ci) => ci.id === ticket.ticketTypeId);
+        if (crmItem) {
+          crmFallbackDate = crmItem.dateStr || '';
+          crmFallbackTime = crmItem.timeStr || '';
+        }
+      } catch {}
+    }
+
     const resolvedSession = OrdersRepository.resolveSessionDateTime(
       resolvedCity,
       rawSessionTitle,
-      ticket?.dateStr || query.date || (order?.items && order.items[0]?.date),
-      ticket?.timeStr || query.time || (order?.items && (order.items[0]?.timeslot || order.items[0]?.time))
+      ticket?.dateStr || crmFallbackDate || query.date || (order?.items && order.items[0]?.date),
+      ticket?.timeStr || crmFallbackTime || query.time || (order?.items && (order.items[0]?.timeslot || order.items[0]?.time))
     );
     const timeStr = ticket?.timeStr || resolvedSession.timeStr;
     const dateStr = ticket?.dateStr || resolvedSession.dateStr;

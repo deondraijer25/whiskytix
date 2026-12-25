@@ -7,6 +7,10 @@ import {
 import { Resvg } from '@resvg/resvg-js';
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __pdfFilename = fileURLToPath(import.meta.url);
+const __pdfDirname = path.dirname(__pdfFilename);
 
 export function isLegacyFooEventsTicket(
   cityKey: string,
@@ -174,12 +178,14 @@ function getFestivalLogoPng(cityKey: string): Buffer | null {
     return logoPngCache.get(cityKey)!;
   }
   const possiblePaths = [
+    path.resolve(__pdfDirname, '..', '..', 'assets', 'logos', `logo-${cityKey}-color.svg`),
+    path.resolve(__pdfDirname, '..', '..', 'assets', 'logos', `logo-${cityKey}.svg`),
+    path.resolve(__pdfDirname, '..', '..', '..', 'src', 'assets', 'logos', `logo-${cityKey}-color.svg`),
+    path.resolve(__pdfDirname, '..', '..', '..', 'src', 'assets', 'logos', `logo-${cityKey}.svg`),
     path.join(process.cwd(), 'src', 'assets', 'logos', `logo-${cityKey}-color.svg`),
     path.join(process.cwd(), 'src', 'assets', 'logos', `logo-${cityKey}.svg`),
     path.join(process.cwd(), 'dist', 'assets', 'logos', `logo-${cityKey}.svg`),
     path.join(process.cwd(), 'public', `logo-${cityKey}.svg`),
-    'c:\\Users\\deon_\\Projecten\\Whisky Festivals\\gent\\src\\assets\\Logo\\Logo.svg',
-    'c:\\Users\\deon_\\Projecten\\Whisky Festivals\\gent\\src\\assets\\Logo\\FINAL LOGO GENT\\Gent normaal.svg',
   ];
 
   for (const p of possiblePaths) {
@@ -215,7 +221,10 @@ export function parseTicketDateTime(
   let day = '';
   let month = '';
   let year = '2027';
-  let timeStr = (rawTimeStr || '').trim().replace(/–/g, '-');
+  const cleanRawTime = (rawTimeStr || '').trim();
+  let timeStr = (cleanRawTime && !/^tijd volgt$/i.test(cleanRawTime) && !/^n\.?v\.?t\.?$/i.test(cleanRawTime))
+    ? cleanRawTime.replace(/–/g, '-')
+    : '';
 
   // 1. If explicit dateStr is provided, parse it
   if (rawDateStr && rawDateStr.trim() && rawDateStr !== 'Festivaldag') {
@@ -336,7 +345,13 @@ export function parseTicketDateTime(
     year = year || '2027';
     if (!dayName) dayName = 'ZATERDAG';
     if (!day) day = '16';
-    if (!timeStr) timeStr = titleLower.includes('avond') ? '19:00 - 23:00 UUR' : '13:00 - 17:00 UUR';
+    if (!timeStr) {
+      if (titleLower.includes('botteling') || titleLower.includes('kilchoman') || titleLower.includes('glen scotia')) {
+        timeStr = titleLower.includes('verzend') ? 'VERZENDING PER POST' : 'AFHALEN TIJDENS FESTIVAL';
+      } else {
+        timeStr = titleLower.includes('avond') ? '19:00 - 23:00 UUR' : '13:00 - 17:00 UUR';
+      }
+    }
   }
 
   // Fallback defaults
