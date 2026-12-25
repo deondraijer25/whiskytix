@@ -6,6 +6,7 @@ import * as schema from '../../db/schema.js';
 import { and, eq, ilike, inArray, ne } from 'drizzle-orm';
 import { buildQrPayload, generateTicketSignature } from '../tickets/qr.service.js';
 import { GhlSyncService } from '../ghl/ghl.sync.service.js';
+import { GhlCatalogService } from '../ghl/ghl.catalog.service.js';
 import { MollieService } from '../payments/mollie.service.js';
 import { ConscriboService } from '../conscribo/conscribo.service.js';
 
@@ -385,8 +386,12 @@ export class OrdersRepository {
     if (cityLower.includes('amsterdam')) cityName = 'Amsterdam';
     else if (cityLower.includes('denhaag') || cityLower.includes('haag')) cityName = 'Den Haag';
 
-    let dateStr = (explicitDate && explicitDate.trim() && explicitDate !== 'Festivaldag') ? explicitDate.trim() : '';
-    let timeStr = (explicitTime && explicitTime.trim() && explicitTime !== 'Regulier') ? explicitTime.trim().replace(/–/g, '-') : '';
+    const cleanExplicitDate = (explicitDate || '').trim();
+    const cleanExplicitTime = (explicitTime || '').trim();
+    let dateStr = (cleanExplicitDate && cleanExplicitDate !== 'Festivaldag' && !/^datum volgt$/i.test(cleanExplicitDate)) ? cleanExplicitDate : '';
+    let timeStr = (cleanExplicitTime && cleanExplicitTime !== 'Regulier' && !/^tijd volgt$/i.test(cleanExplicitTime) && !/^n\.?v\.?t\.?$/i.test(cleanExplicitTime))
+      ? cleanExplicitTime.replace(/–/g, '-')
+      : '';
     if (/^Afhalen Festival \(12$/i.test(dateStr)) dateStr = 'Afhalen Festival (12-14 nov 2027)';
     if (/^Verzending na festiv/i.test(dateStr)) dateStr = 'Verzending na festival (12-14 nov 2027)';
     if (/^Afhalen tijdens$/i.test(timeStr)) timeStr = 'Afhalen tijdens festival';
@@ -404,13 +409,13 @@ export class OrdersRepository {
     if (!dateStr) {
       if (cityName === 'Gent') {
         if (titleLower.includes('zondag')) {
-          dateStr = 'Zondag 4 oktober 2026';
+          dateStr = 'Zondag 3 oktober 2027';
         } else if (titleLower.includes('vrijdag')) {
-          dateStr = 'Vrijdag 2 oktober 2026';
+          dateStr = 'Vrijdag 1 oktober 2027';
         } else if (titleLower.includes('botteling')) {
-          dateStr = 'Afhalen Festival (2-4 okt 2026)';
+          dateStr = 'Afhalen Festival (1-2 okt 2027)';
         } else {
-          dateStr = 'Zaterdag 3 oktober 2026';
+          dateStr = 'Zaterdag 2 oktober 2027';
         }
       } else if (cityName === 'Amsterdam') {
         dateStr = 'Zaterdag 16 januari 2027';
@@ -448,7 +453,11 @@ export class OrdersRepository {
         else if (titleLower.includes('avond')) timeStr = '19:00 - 23:00 UUR';
         else timeStr = '13:00 - 17:00 UUR';
       } else if (cityName === 'Amsterdam') {
-        timeStr = titleLower.includes('avond') ? '19:00 - 23:00 UUR' : '13:00 - 17:00 UUR';
+        if (titleLower.includes('botteling') || titleLower.includes('kilchoman') || titleLower.includes('glen scotia')) {
+          timeStr = titleLower.includes('verzend') ? 'Verzending per post' : 'Afhalen tijdens festival';
+        } else {
+          timeStr = titleLower.includes('avond') ? '19:00 - 23:00 UUR' : '13:00 - 17:00 UUR';
+        }
       } else {
         // Den Haag
         if (titleLower.includes('botteling')) timeStr = titleLower.includes('verzend') ? 'Verzending per post' : 'Afhalen tijdens festival';
@@ -531,11 +540,14 @@ export class OrdersRepository {
           attendeeName,
         });
 
+        const cachedCatalogItem = (item as any).ticketTypeId
+          ? GhlCatalogService.getCachedTicketItem(String((item as any).ticketTypeId))
+          : undefined;
         const resolved = OrdersRepository.resolveSessionDateTime(
           cityName,
           sessionTitle,
-          (item as any).date,
-          (item as any).timeslot || (item as any).time
+          (item as any).date || cachedCatalogItem?.dateStr,
+          (item as any).timeslot || (item as any).time || cachedCatalogItem?.timeStr
         );
         const inferredDate = resolved.dateStr;
         const inferredTime = resolved.timeStr;
@@ -792,13 +804,16 @@ export class OrdersRepository {
 
             if (!sessionTitle) sessionTitle = 'Festival Entreeticket';
 
-            // Resolve date & time if missing
+            // Resolve date & time if missing (consult cached GHL CRM item before falling back to title guess)
             if (!dateStr || !timeStr) {
+              const cachedCatalogItem = parentItem?.ticketTypeId
+                ? GhlCatalogService.getCachedTicketItem(String(parentItem.ticketTypeId))
+                : undefined;
               const resolved = OrdersRepository.resolveSessionDateTime(
                 row.festivalId,
                 sessionTitle,
-                dateStr || parentItem?.date || parentItem?.timeslot,
-                timeStr || parentItem?.time || parentItem?.timeslot
+                dateStr || parentItem?.date || cachedCatalogItem?.dateStr || parentItem?.timeslot,
+                timeStr || parentItem?.time || parentItem?.timeslot || cachedCatalogItem?.timeStr
               );
               if (!dateStr) dateStr = resolved.dateStr;
               if (!timeStr) timeStr = resolved.timeStr;
@@ -822,6 +837,7 @@ export class OrdersRepository {
             return {
               id: t.id,
               orderId: t.orderId,
+              ticketTypeId: parentItem?.ticketTypeId,
               ticketCode: t.ticketCode,
               qrPayload,
               qrPayloadHash: t.qrPayloadHash,
@@ -834,7 +850,7 @@ export class OrdersRepository {
               pdfUrl,
               createdAt: t.createdAt.toISOString(),
             };
-          });
+          }).sort((a, b) => a.ticketCode.localeCompare(b.ticketCode, undefined, { numeric: true }));
 
           const isTestRow =
             row.environment === 'test' ||
@@ -1278,12 +1294,41 @@ export class OrdersRepository {
       // Generate individual tickets if not yet issued (skip giftcard items — they receive a Gift Card code + PDF instead)
       const dbTicketsToInsert: Array<typeof schema.issuedTickets.$inferInsert> = [];
       if (order.tickets.length === 0 && !isGiftCardOnlyOrder) {
+        // Server-side safety net: if any item is missing date/time, enrich from live Leadfabriek CRM catalog before issuing tickets!
+        const needsCatalogEnrich = order.items.some(
+          (it) =>
+            String(it.category || '').toLowerCase() !== 'giftcard' &&
+            Boolean(it.ticketTypeId && /^[a-f0-9]{20,30}$/i.test(String(it.ticketTypeId))) &&
+            (!it.date || (!it.time && !it.timeslot))
+        );
+        let crmCatalogMap = new Map<string, any>();
+        if (needsCatalogEnrich) {
+          try {
+            const cat = await GhlCatalogService.getCatalog(order.festivalId);
+            if (cat && Array.isArray(cat.items)) {
+              crmCatalogMap = new Map(cat.items.map((ci) => [ci.id, ci]));
+            }
+          } catch {}
+        }
+
         let ticketCounter = 1;
         const cleanOrderNumber = order.orderNumber.replace('#', '');
 
         for (const item of order.items) {
           if (String(item.category || '').toLowerCase() === 'giftcard') {
             continue;
+          }
+          const crmMatch = item.ticketTypeId
+            ? (crmCatalogMap.get(item.ticketTypeId) || GhlCatalogService.getCachedTicketItem(item.ticketTypeId))
+            : undefined;
+          if (crmMatch) {
+            if (!item.date && crmMatch.dateStr && !/^datum volgt$/i.test(crmMatch.dateStr)) {
+              item.date = crmMatch.dateStr;
+            }
+            if (!item.time && !item.timeslot && crmMatch.timeStr && !/^tijd volgt$/i.test(crmMatch.timeStr) && !/^n\.?v\.?t\.?$/i.test(crmMatch.timeStr)) {
+              item.time = crmMatch.timeStr;
+              item.timeslot = crmMatch.timeStr;
+            }
           }
           for (let q = 0; q < item.quantity; q++) {
             const ticketCode = `#${cleanOrderNumber}-${ticketCounter}`;

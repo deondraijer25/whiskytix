@@ -322,6 +322,31 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
                 if (matchedCatalogItem.id && (!reqItem.ticketTypeId || reqItem.ticketTypeId.startsWith('dh-') || reqItem.ticketTypeId.startsWith('ticket-'))) {
                   reqItem.ticketTypeId = matchedCatalogItem.id;
                 }
+                // Leadfabriek CRM (GHL) is server-side Single Source of Truth voor datum en tijd.
+                // Voorkomt dat een ontbrekend frontend-veld ooit terugvalt op 13:00 - 17:00 UUR.
+                const catLowerNorm = String(matchedCatalogItem.rawCategory || matchedCatalogItem.category || reqItem.category || '').toLowerCase();
+                const isDeliveryProduct = catLowerNorm === 'botteling' || catLowerNorm === 'special';
+                const isUserPickTimeslot = ['tram', 'trail', 'vatenmaken'].includes(catLowerNorm);
+                const crmDateClean = (matchedCatalogItem.dateStr || '').trim();
+                const crmTimeClean = (matchedCatalogItem.timeStr || '').trim();
+                const crmDateValid = Boolean(crmDateClean && !/^datum volgt$/i.test(crmDateClean));
+                const crmTimeValid = Boolean(crmTimeClean && !/^tijd volgt$/i.test(crmTimeClean) && !/^n\.?v\.?t\.?$/i.test(crmTimeClean));
+
+                if (crmDateValid && (!reqItem.date || !isDeliveryProduct)) {
+                  reqItem.date = crmDateClean;
+                }
+                if (crmTimeValid) {
+                  if (!isUserPickTimeslot || (!reqItem.timeslot && !reqItem.time)) {
+                    reqItem.time = crmTimeClean;
+                    reqItem.timeslot = crmTimeClean;
+                  }
+                } else if (isDeliveryProduct && !reqItem.time && !reqItem.timeslot) {
+                  reqItem.time = reqItem.delivery === 'shipping' ? 'Verzending per post' : 'Afhalen tijdens festival';
+                  reqItem.timeslot = reqItem.time;
+                }
+                if (!reqItem.category && matchedCatalogItem.rawCategory) {
+                  reqItem.category = matchedCatalogItem.rawCategory;
+                }
                 const cap = matchedCatalogItem.capacity || 0;
                 const sold = matchedCatalogItem.sold || 0;
                 const reservedById = activeReserved.get(matchedCatalogItem.id) || 0;
@@ -1509,7 +1534,7 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
     const cityConfig: Record<string, { primary: string; primaryLight: string; badgeBorder: string; venue: string; gradient: string }> = {
       gent: { primary: '#1E3A8A', primaryLight: '#E0E9FF', badgeBorder: '#93C5FD', venue: 'De Oude Vismijn, Gent', gradient: 'linear-gradient(90deg, #1E3A8A 0%, #2563EB 50%, #1E3A8A 100%)' },
       denhaag: { primary: '#006448', primaryLight: '#E6F4EA', badgeBorder: '#A8DAB5', venue: 'Grote Kerk, Den Haag', gradient: 'linear-gradient(90deg, #006448 0%, #008060 50%, #006448 100%)' },
-      amsterdam: { primary: '#8C0223', primaryLight: '#FEE2E2', badgeBorder: '#FCA5A5', venue: 'Amsterdam Venue', gradient: 'linear-gradient(90deg, #8C0223 0%, #B91C3C 50%, #8C0223 100%)' },
+      amsterdam: { primary: '#8C0223', primaryLight: '#FEE2E2', badgeBorder: '#FCA5A5', venue: 'De Hallen Amsterdam', gradient: 'linear-gradient(90deg, #8C0223 0%, #B91C3C 50%, #8C0223 100%)' },
     };
     const city = cityConfig[order.festivalId || 'gent'] || cityConfig.gent;
     const apiBase = `${request.protocol}://${request.headers.host || 'whiskytix.whiskyfestival.nl'}`;
@@ -1563,7 +1588,7 @@ export async function registerCheckoutRoutes(server: FastifyInstance): Promise<v
           continue;
         }
 
-        const pdfUrl = `${apiBase}/api/tickets/${encodeURIComponent(cleanCode)}/pdf?city=${encodeURIComponent(order.festivalId || 'gent')}&name=${encodeURIComponent(ticket.attendeeName || order.customerName || 'Bezoeker')}&title=${encodeURIComponent(ticket.sessionTitle || 'Entreeticket')}&time=${encodeURIComponent(ticket.timeStr || '13:00 - 17:00 UUR')}&date=${encodeURIComponent(ticket.dateStr || '')}&orderNumber=${encodeURIComponent(order.orderNumber || '')}`;
+        const pdfUrl = `${apiBase}/api/tickets/${encodeURIComponent(cleanCode)}/pdf?city=${encodeURIComponent(order.festivalId || 'gent')}&name=${encodeURIComponent(ticket.attendeeName || order.customerName || 'Bezoeker')}&title=${encodeURIComponent(ticket.sessionTitle || 'Entreeticket')}&time=${encodeURIComponent(ticket.timeStr || '')}&date=${encodeURIComponent(ticket.dateStr || '')}&orderNumber=${encodeURIComponent(order.orderNumber || '')}`;
         const shareText = encodeURIComponent(`*${order.festivalId === 'gent' ? 'Gents Whisky Festival 2027' : order.festivalId === 'amsterdam' ? 'Amsterdam Whisky Festival 2027' : 'International Whisky Festival 2027'}*\nE-ticket: ${ticket.sessionTitle || 'Entreeticket'}\n\nKaarthouder: ${ticket.attendeeName || order.customerName}\nDatum: ${ticket.dateStr || ''}\nTijdslot: ${ticket.timeStr || ''}\nTicket Code: ${ticket.ticketCode}\nLocatie: ${city.venue}\n\nDownload je E-ticket (PDF):\n${pdfUrl}`);
         const isCheckedIn = ticket.status === 'checked_in';
         const isReplacement = !!ticket.replacedTicketCode || ticket.ticketCode.includes('-R');
