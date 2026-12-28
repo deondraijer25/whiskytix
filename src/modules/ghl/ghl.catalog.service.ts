@@ -413,10 +413,12 @@ export class GhlCatalogService {
           isSoldOut,
           isHidden,
           statusBadge: normBadge || undefined,
-          statusText: isSoldOut
-            ? 'Uitverkocht'
-            : isHidden
+          statusText: isHidden
             ? 'Concept (Verborgen)'
+            : normBadge === 'coming-soon'
+            ? 'Binnenkort'
+            : isSoldOut
+            ? 'Uitverkocht'
             : normBadge || undefined,
           bookingType: p.booking_type || 'vrij_te_boeken',
           day,
@@ -473,7 +475,7 @@ export class GhlCatalogService {
 
     item.sold = newSold;
     item.isSoldOut = isSoldOut;
-    if (isSoldOut) {
+    if (isSoldOut && !item.isHidden) {
       item.statusText = 'Uitverkocht';
     }
 
@@ -532,6 +534,7 @@ export class GhlCatalogService {
         if (typeof properties.is_sold_out === 'string') {
           const soldOutBool = properties.is_sold_out === 'ja';
           item.isSoldOut = soldOutBool;
+          item.isHidden = false;
           item.statusBadge = soldOutBool ? 'sold-out' : undefined;
           item.statusText = soldOutBool ? 'Uitverkocht' : undefined;
         }
