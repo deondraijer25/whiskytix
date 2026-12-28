@@ -57,7 +57,7 @@ const GHL_API_KEY = process.env.GHL_API_KEY || 'pit-150d6114-ac2c-4cf7-9d5c-ffc2
 const GHL_LOCATION_ID = process.env.GHL_LOCATION_ID || '1OZ9uxIBFoxwbheVC5iN';
 const GHL_TICKETS_OBJECT_KEY = process.env.GHL_TICKETS_SCHEMA_ID || 'custom_objects.festival_tickets';
 
-const CACHE_TTL_MS = 15 * 1000; // 15 seconden in-memory cache voor realtime GHL sync (sold-counts worden direct in-memory bijgewerkt)
+const CACHE_TTL_MS = 5 * 1000; // 5 seconden in-memory cache voor directe realtime GHL sync (sold-counts worden direct in-memory bijgewerkt)
 
 let inMemoryCache: {
   timestamp: number;
@@ -65,12 +65,14 @@ let inMemoryCache: {
   stats: Record<'gent' | 'denhaag' | 'amsterdam', CityCatalogStats>;
 } | null = null;
 
-// Deduplicatie van gelijktijdige catalogus-aanvragen tijdens piekbelasting (bijv. 500 bezoekers om 00:00 uur)
+// Deduplicatie van gelijktijdige catalogus- en standhouders-aanvragen tijdens piekbelasting
 let inFlightCatalogPromise: Promise<{
   items: LiveCatalogItem[];
   stats: Record<'gent' | 'denhaag' | 'amsterdam', CityCatalogStats>;
   timestamp: number;
 }> | null = null;
+
+let inFlightStandsPromise: Promise<any[]> | null = null;
 
 function parseGhlBoolean(val: any): boolean {
   if (typeof val === 'boolean') return val;
@@ -81,11 +83,53 @@ function parseGhlBoolean(val: any): boolean {
   return Boolean(val);
 }
 
-function resolveCity(rawCity: string): 'gent' | 'denhaag' | 'amsterdam' {
+function resolveCity(rawCity: string): 'gent' | 'denhaag' | 'amsterdam' | 'unknown' {
   const c = (rawCity || '').toLowerCase().trim();
-  if (c.includes('haag') || c.includes('den_haag') || c.includes('den-haag')) return 'denhaag';
-  if (c.includes('amsterdam') || c.includes('adam')) return 'amsterdam';
-  return 'gent';
+  if (!c) return 'unknown';
+  if (c.includes('haag') || c.includes('hague') || c.includes('den_haag') || c.includes('den-haag') || c === 'dh') return 'denhaag';
+  if (c.includes('amsterdam') || c.includes('adam') || c === 'ams') return 'amsterdam';
+  if (c.includes('gent') || c.includes('ghent')) return 'gent';
+  return 'unknown';
+}
+
+function normalizeStatusBadge(rawBadge: string): string {
+  const b = (rawBadge || '').toLowerCase().trim();
+  if (!b || b === 'none' || b === 'geen') return '';
+  if (b === 'hidden' || b === 'concept' || b === 'draft' || b === 'verborgen' || b === 'concept (verborgen)') return 'hidden';
+  if (b === 'comingsoon' || b === 'coming_soon' || b === 'coming-soon' || b === 'binnenkort') return 'coming-soon';
+  if (b === 'selling_fast' || b === 'selling-fast' || b === 'snel uitverkocht') return 'selling-fast';
+  if (b === 'sold_out' || b === 'sold-out' || b === 'uitverkocht') return 'sold-out';
+  if (b === 'popular' || b === 'populair') return 'popular';
+  if (b === 'limited' || b === 'laatste kaarten') return 'limited';
+  return b;
+}
+
+function deriveDay(rawDay: any, dateLabel: string, title: string): string {
+  const d = String(rawDay || '').toLowerCase().trim();
+  if (d && d !== 'all') return d;
+  const hay = `${dateLabel || ''} ${title || ''}`.toLowerCase();
+  if (hay.includes('vrijdag')) return 'vrijdag';
+  if (hay.includes('zaterdag')) return 'zaterdag';
+  if (hay.includes('zondag')) return 'zondag';
+  return 'all';
+}
+
+function deriveDaypart(rawDaypart: any, timeLabel: string, title: string): string {
+  const dp = String(rawDaypart || '').toLowerCase().trim();
+  if (dp && dp !== 'all') return dp;
+  const tl = String(timeLabel || '').replace(/(\d{1,2})\.(\d{2})/g, '$1:$2');
+  const hm = tl.match(/(\d{1,2}):\d{2}/);
+  if (hm) {
+    const sh = parseInt(hm[1], 10);
+    if (sh < 12) return 'ochtend';
+    if (sh < 18) return 'middag';
+    return 'avond';
+  }
+  const tLower = String(title || '').toLowerCase();
+  if (tLower.includes('ochtend')) return 'ochtend';
+  if (tLower.includes('middag')) return 'middag';
+  if (tLower.includes('avond')) return 'avond';
+  return 'all';
 }
 
 function resolveCategory(rawCategory: string): 'entree' | 'masterclass' | 'special' {
@@ -135,13 +179,18 @@ export class GhlCatalogService {
   static async getCatalog(cityFilter?: string, forceRefresh = false): Promise<CatalogResponse> {
     const now = Date.now();
 
-    // 1. Direct uit geheugen serveren als cache vers is (< 60s)
+    // 1. Direct uit geheugen serveren als cache vers is (< 5s)
     if (!forceRefresh && inMemoryCache && now - inMemoryCache.timestamp < CACHE_TTL_MS) {
       return this.formatCatalogResponse(inMemoryCache.items, inMemoryCache.stats, inMemoryCache.timestamp, 'cache', cityFilter);
     }
 
-    // 2. Stale-While-Revalidate bij lopend verzoek: als er al een refresh bezig is, wacht op diezelfde belofte
+    // 2. Bij forceRefresh altijd een verse GHL-fetch starten (niet meeliften op een mogelijk verouderde in-flight fetch)
     try {
+      if (forceRefresh) {
+        const fresh = await this.fetchLiveCatalogFromGhl();
+        return this.formatCatalogResponse(fresh.items, fresh.stats, fresh.timestamp, 'ghl_live', cityFilter);
+      }
+
       if (!inFlightCatalogPromise) {
         inFlightCatalogPromise = this.fetchLiveCatalogFromGhl().finally(() => {
           inFlightCatalogPromise = null;
@@ -209,7 +258,7 @@ export class GhlCatalogService {
     let filtered = items;
     if (cityFilter && cityFilter !== 'all') {
       const resolved = resolveCity(cityFilter);
-      filtered = filtered.filter((i) => i.city === resolved);
+      filtered = resolved === 'unknown' ? [] : filtered.filter((i) => i.city === resolved);
     }
     return {
       success: true,
@@ -228,8 +277,9 @@ export class GhlCatalogService {
   }> {
     const url = `${GHL_API_BASE}/objects/${GHL_TICKETS_OBJECT_KEY}/records/search`;
     const records: any[] = [];
+    const seenRecordIds = new Set<string>();
     let page = 1;
-    while (page <= 5) {
+    while (page <= 10) {
       const response = await fetch(url, {
         method: 'POST',
         headers: {
@@ -251,8 +301,17 @@ export class GhlCatalogService {
 
       const json = (await response.json()) as any;
       const pageRecs = json.customObjectRecords || json.records || [];
-      records.push(...pageRecs);
-      if (pageRecs.length < 250 || records.length >= (json.total || 0)) break;
+      if (!Array.isArray(pageRecs) || pageRecs.length === 0) break;
+      let addedOnPage = 0;
+      for (const rec of pageRecs) {
+        const rid = String(rec?.id || '');
+        if (rid && seenRecordIds.has(rid)) continue;
+        if (rid) seenRecordIds.add(rid);
+        records.push(rec);
+        addedOnPage++;
+      }
+      const totalReported = Number(json.total) || 0;
+      if (addedOnPage === 0 || (totalReported > 0 && records.length >= totalReported) || pageRecs.length < 100) break;
       page++;
     }
 
@@ -284,82 +343,92 @@ export class GhlCatalogService {
       console.warn('[GHL Catalog] Kon betaalde aantallen uit DB niet ophalen, val terug op GHL sold:', dbErr?.message || dbErr);
     }
 
-    const parsedItems: LiveCatalogItem[] = records.map((r: any) => {
-      const p = r.properties || r;
-      const capacity = parseInt(p.capacity, 10) || 0;
-      const ghlSold = parseInt(p.sold, 10) || 0;
-      const dbSold = r.id ? (dbPaidByTicketId.get(String(r.id)) || 0) : 0;
-      const sold = Math.max(ghlSold, dbSold);
-      const rawBadge = String(p.status_badge || '').toLowerCase().trim();
-      const isSoldOut =
-        parseGhlBoolean(p.is_sold_out) ||
-        rawBadge === 'sold_out' ||
-        rawBadge === 'sold-out' ||
-        (capacity > 0 && sold >= capacity);
+    const parsedItems: LiveCatalogItem[] = records
+      .map((r: any): LiveCatalogItem | null => {
+        const p = r.properties || r;
+        const rawCity = String(p.festival_city || p.festival_slug || p.city || '').trim();
+        const city = resolveCity(rawCity);
+        // Sla onvolledige GHL-records zonder geldige stad over zodat ze nooit op de verkeerde festivalwebsite (zoals Gent) terechtkomen
+        if (city === 'unknown') {
+          return null;
+        }
 
-      const rawCity = p.festival_city || p.festival_slug || p.city || 'gent';
-      const city = resolveCity(rawCity);
-      const category = resolveCategory(p.category);
+        const capacity = parseInt(p.capacity, 10) || 0;
+        const ghlSold = parseInt(p.sold, 10) || 0;
+        const dbSold = r.id ? (dbPaidByTicketId.get(String(r.id)) || 0) : 0;
+        const sold = Math.max(ghlSold, dbSold);
+        const normBadge = normalizeStatusBadge(String(p.status_badge || ''));
+        const isHidden = normBadge === 'hidden' || parseGhlBoolean(p.is_hidden);
+        const isSoldOut =
+          parseGhlBoolean(p.is_sold_out) ||
+          normBadge === 'sold-out' ||
+          (capacity > 0 && sold >= capacity);
 
-      const cleanTitle = (p.title || 'Ticket')
-        .replace(/\s*(?:1[0-9]|2[0-3]):[0-5][0-9]\s*[-–—]\s*(?:1[0-9]|2[0-3]):[0-5][0-9]\s*(?:uur)?/gi, '')
-        .trim();
+        const category = resolveCategory(p.category);
 
-      const price =
-        typeof p.price === 'number'
-          ? p.price
-          : parseFloat(p.price) || parseFloat(p.ticket_price) || 0;
+        const cleanTitle = (p.title || 'Ticket')
+          .replace(/\s*(?:1[0-9]|2[0-3]):[0-5][0-9]\s*[-–—]\s*(?:1[0-9]|2[0-3]):[0-5][0-9]\s*(?:uur)?/gi, '')
+          .trim();
 
-      let tastingLineup: string[] | undefined = undefined;
-      if (p.tasting_lineup) {
-        tastingLineup = Array.isArray(p.tasting_lineup)
-          ? p.tasting_lineup
-          : String(p.tasting_lineup)
-              .split(/[\n,]+/)
-              .map((s: string) => s.trim())
-              .filter(Boolean);
-      }
+        const price =
+          typeof p.price === 'number'
+            ? p.price
+            : parseFloat(p.price) || parseFloat(p.ticket_price) || 0;
 
-      return {
-        id: r.id || `ghl-tix-${Math.random().toString(36).substring(2, 9)}`,
-        city,
-        category,
-        rawCategory: p.category,
-        title: cleanTitle,
-        dateStr: p.date_label || 'Datum volgt',
-        timeStr: p.time_label || 'Tijd volgt',
-        originalPriceEur: price,
-        location:
-          p.location ||
-          (city === 'gent'
-            ? 'De Oude Vismijn, Gent'
-            : city === 'denhaag'
-            ? 'Grote Kerk Den Haag'
-            : 'De Hallen, Amsterdam'),
-        description: p.ticket_description || p.description || '',
-        extra: p.ticket_description || p.description || '',
-        capacity,
-        sold,
-        isSoldOut,
-        isHidden: rawBadge === 'hidden',
-        statusBadge: rawBadge || undefined,
-        statusText: isSoldOut
-          ? 'Uitverkocht'
-          : rawBadge === 'hidden'
-          ? 'Concept (Verborgen)'
-          : rawBadge === 'selling_fast'
-          ? 'selling-fast'
-          : p.status_badge || undefined,
-        bookingType: p.booking_type || 'vrij_te_boeken',
-        day: p.day || 'all',
-        daypart: p.daypart || 'all',
-        ambassadorName: p.ambassador_name || undefined,
-        ambassadorTitle: p.ambassador_title || undefined,
-        ambassadorBio: p.ambassador_bio || undefined,
-        duration: p.duration || p.session_duration || undefined,
-        tastingLineup,
-      };
-    });
+        let tastingLineup: string[] | undefined = undefined;
+        if (p.tasting_lineup) {
+          tastingLineup = Array.isArray(p.tasting_lineup)
+            ? p.tasting_lineup
+            : String(p.tasting_lineup)
+                .split(/[\n,]+/)
+                .map((s: string) => s.trim())
+                .filter(Boolean);
+        }
+
+        const dateStr = p.date_label || 'Datum volgt';
+        const timeStr = p.time_label || 'Tijd volgt';
+        const day = deriveDay(p.day, dateStr, cleanTitle);
+        const daypart = deriveDaypart(p.daypart, timeStr, cleanTitle);
+
+        return {
+          id: r.id || `ghl-tix-${Math.random().toString(36).substring(2, 9)}`,
+          city,
+          category,
+          rawCategory: p.category,
+          title: cleanTitle,
+          dateStr,
+          timeStr,
+          originalPriceEur: price,
+          location:
+            p.location ||
+            (city === 'gent'
+              ? 'De Oude Vismijn, Gent'
+              : city === 'denhaag'
+              ? 'Grote Kerk Den Haag'
+              : 'De Hallen, Amsterdam'),
+          description: p.ticket_description || p.description || '',
+          extra: p.ticket_description || p.description || '',
+          capacity,
+          sold,
+          isSoldOut,
+          isHidden,
+          statusBadge: normBadge || undefined,
+          statusText: isSoldOut
+            ? 'Uitverkocht'
+            : isHidden
+            ? 'Concept (Verborgen)'
+            : normBadge || undefined,
+          bookingType: p.booking_type || 'vrij_te_boeken',
+          day,
+          daypart,
+          ambassadorName: p.ambassador_name || undefined,
+          ambassadorTitle: p.ambassador_title || undefined,
+          ambassadorBio: p.ambassador_bio || undefined,
+          duration: p.duration || p.session_duration || undefined,
+          tastingLineup,
+        };
+      })
+      .filter((item): item is LiveCatalogItem => item !== null);
 
     const stats = calculateCityStats(parsedItems);
     const now = Date.now();
@@ -463,6 +532,7 @@ export class GhlCatalogService {
         if (typeof properties.is_sold_out === 'string') {
           const soldOutBool = properties.is_sold_out === 'ja';
           item.isSoldOut = soldOutBool;
+          item.statusBadge = soldOutBool ? 'sold-out' : undefined;
           item.statusText = soldOutBool ? 'Uitverkocht' : undefined;
         }
         inMemoryCache.stats = calculateCityStats(inMemoryCache.items);
@@ -478,7 +548,7 @@ export class GhlCatalogService {
 
   /**
    * Haalt alle standhouders op uit GHL Custom Object (custom_objects.festival_standhouders)
-   * met 15s in-memory cache voor snelle live synchronisatie op de festivalwebsites.
+   * met 5s in-memory cache + in-flight deduplicatie voor directe live synchronisatie op de festivalwebsites.
    */
   static async getStands(
     cityFilter?: string,
@@ -491,9 +561,11 @@ export class GhlCatalogService {
     items: Array<{
       recordId: string;
       id: string;
+      mapSlot?: string;
       city: 'gent' | 'denhaag' | 'amsterdam';
       name: string;
       category: string;
+      categories: string[];
       brands: string[];
       description: string;
       hall: string;
@@ -506,19 +578,14 @@ export class GhlCatalogService {
       | { timestamp: number; items: any[] }
       | undefined;
 
-    let allStands: any[];
-    let source: 'ghl_live' | 'cache' = 'cache';
-
-    if (!forceRefresh && ghlStandsCache && now - ghlStandsCache.timestamp < CACHE_TTL_MS) {
-      allStands = ghlStandsCache.items;
-    } else {
-      source = 'ghl_live';
+    const fetchFreshStands = async (): Promise<any[]> => {
       const standsObjectKey = 'custom_objects.festival_standhouders';
       const searchUrl = `${GHL_API_BASE}/objects/${standsObjectKey}/records/search`;
       const rawRecords: any[] = [];
+      const seenIds = new Set<string>();
       let page = 1;
 
-      while (page <= 5) {
+      while (page <= 10) {
         const res = await fetch(searchUrl, {
           method: 'POST',
           headers: {
@@ -529,7 +596,7 @@ export class GhlCatalogService {
           body: JSON.stringify({
             locationId: GHL_LOCATION_ID,
             page,
-            pageLimit: 100,
+            pageLimit: 250,
             searchAfter: [],
           }),
         });
@@ -537,56 +604,104 @@ export class GhlCatalogService {
         const json: any = await res.json();
         const batch = json.customObjectRecords || json.records || [];
         if (!Array.isArray(batch) || batch.length === 0) break;
-        rawRecords.push(...batch);
-        if (batch.length < 100) break;
+        let added = 0;
+        for (const rec of batch) {
+          const rid = String(rec?.id || '');
+          if (rid && seenIds.has(rid)) continue;
+          if (rid) seenIds.add(rid);
+          rawRecords.push(rec);
+          added++;
+        }
+        const totalReported = Number(json.total) || 0;
+        if (added === 0 || (totalReported > 0 && rawRecords.length >= totalReported) || batch.length < 100) break;
         page += 1;
       }
 
-      allStands = rawRecords.map((r: any) => {
-        const p = r.properties || r;
-        const rawBrands = p.brands || '';
-        const brands = Array.isArray(rawBrands)
-          ? rawBrands.map((b: any) => String(b).trim()).filter(Boolean)
-          : String(rawBrands)
-              .split(',')
-              .map((b: string) => b.trim())
-              .filter(Boolean);
-        const name = String(p.name || 'Standhouder').trim();
-        const isNotOnMap = parseGhlBoolean(p.is_not_on_map);
-        const isAvailable =
-          parseGhlBoolean(p.is_available) || name.toLowerCase().includes('nog te verkopen');
-        const city = resolveCity(String(p.festival_city || p.festival_slug || ''));
+      const parsed = rawRecords
+        .map((r: any) => {
+          const p = r.properties || r;
+          const city = resolveCity(String(p.festival_city || p.festival_slug || p.city || ''));
+          if (city === 'unknown') return null;
 
-        return {
-          recordId: r.id,
-          id: String(p.stand_id || r.id).trim(),
-          city,
-          name,
-          category: String(p.category || 'world').toLowerCase().trim(),
-          brands,
-          description: String(p.stand_description || p.description || '').trim(),
-          hall: String(p.hall || (isNotOnMap ? 'Niet op plattegrond' : '')).trim(),
-          isNotOnMap,
-          isAvailable,
-        };
-      });
+          const badge = normalizeStatusBadge(String(p.status_badge || ''));
+          if (badge === 'hidden' || parseGhlBoolean(p.is_hidden)) return null;
+
+          const rawBrands = p.brands || '';
+          const brands = Array.isArray(rawBrands)
+            ? rawBrands.map((b: any) => String(b).trim()).filter(Boolean)
+            : String(rawBrands)
+                .split(',')
+                .map((b: string) => b.trim())
+                .filter(Boolean);
+          const name = String(p.name || p.exhibitor_name || 'Standhouder').trim();
+          const isNotOnMap = parseGhlBoolean(p.is_not_on_map);
+          const isAvailable =
+            parseGhlBoolean(p.is_available) || name.toLowerCase().includes('nog te verkopen');
+
+          const rawCats = p.categories || p.category || 'world';
+          const categories = (Array.isArray(rawCats)
+            ? rawCats
+            : String(rawCats).split(/[,;|]+/))
+            .map((c: any) => String(c).trim().toLowerCase())
+            .filter(Boolean);
+          const primaryCategory = categories[0] || 'world';
+
+          const standId = String(p.stand_id || p.display_number || r.id).trim();
+          const mapSlot = p.map_slot ? String(p.map_slot).trim() : (city === 'denhaag' && standId === '19' ? 'X' : undefined);
+
+          return {
+            recordId: r.id,
+            id: standId,
+            mapSlot,
+            city,
+            name,
+            category: primaryCategory,
+            categories: categories.length > 0 ? categories : [primaryCategory],
+            brands,
+            description: String(p.stand_description || p.description || '').trim(),
+            hall: String(p.hall || (isNotOnMap ? 'Niet op plattegrond' : '')).trim(),
+            isNotOnMap,
+            isAvailable,
+          };
+        })
+        .filter(Boolean);
 
       (GhlCatalogService as any).__standsCache = {
-        timestamp: now,
-        items: allStands,
+        timestamp: Date.now(),
+        items: parsed,
       };
+      return parsed;
+    };
+
+    let allStands: any[];
+    let source: 'ghl_live' | 'cache' = 'cache';
+
+    if (!forceRefresh && ghlStandsCache && now - ghlStandsCache.timestamp < CACHE_TTL_MS) {
+      allStands = ghlStandsCache.items;
+    } else {
+      source = 'ghl_live';
+      if (forceRefresh) {
+        allStands = await fetchFreshStands();
+      } else {
+        if (!inFlightStandsPromise) {
+          inFlightStandsPromise = fetchFreshStands().finally(() => {
+            inFlightStandsPromise = null;
+          });
+        }
+        allStands = await inFlightStandsPromise;
+      }
     }
 
     let filtered = allStands;
     if (cityFilter && cityFilter !== 'all') {
       const targetCity = resolveCity(cityFilter);
-      filtered = allStands.filter((s) => s.city === targetCity);
+      filtered = targetCity === 'unknown' ? [] : allStands.filter((s) => s.city === targetCity);
     }
 
     return {
       success: true,
       source,
-      timestamp: new Date(now).toISOString(),
+      timestamp: new Date().toISOString(),
       totalRecords: filtered.length,
       items: filtered,
     };

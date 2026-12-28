@@ -406,45 +406,53 @@ export interface CityCatalogStats {
   soldPercentage: string;
 }
 
-// In-memory runtime cache voor client-side
+// In-memory runtime cache voor client-side (korte TTL van 15s zodat GHL-wijzigingen direct in Whiskytix zichtbaar worden)
 let liveCatalogCache: FestivalCatalogItem[] | null = null;
+let liveCatalogFetchedAt = 0;
 let liveStatsCache: Record<'gent' | 'denhaag' | 'amsterdam', CityCatalogStats> | null = null;
-let isFetchingCatalog = false;
+let inFlightClientFetch: Promise<FestivalCatalogItem[]> | null = null;
+const LIVE_CATALOG_CLIENT_TTL_MS = 15 * 1000;
 
 /**
  * Haalt live tickets op uit de Whiskytix GHL Catalog API
  */
 export async function fetchLiveCatalog(force = false): Promise<FestivalCatalogItem[]> {
-  if (!force && liveCatalogCache && liveCatalogCache.length > 0) {
+  const now = Date.now();
+  if (!force && liveCatalogCache && liveCatalogCache.length > 0 && now - liveCatalogFetchedAt < LIVE_CATALOG_CLIENT_TTL_MS) {
     return liveCatalogCache;
   }
-  if (isFetchingCatalog) {
-    return liveCatalogCache || FESTIVAL_CATALOG;
+  if (!force && inFlightClientFetch) {
+    return inFlightClientFetch;
   }
 
-  isFetchingCatalog = true;
-  try {
-    const res = await fetch(`/api/catalog${force ? '?refresh=true' : ''}`);
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data.items) && data.items.length > 0) {
-        liveCatalogCache = data.items;
-        if (data.stats) {
-          liveStatsCache = data.stats;
+  const runFetch = async (): Promise<FestivalCatalogItem[]> => {
+    try {
+      const res = await fetch(`/api/catalog${force ? '?refresh=true' : ''}`, { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.items) && data.items.length > 0) {
+          liveCatalogCache = data.items;
+          liveCatalogFetchedAt = Date.now();
+          if (data.stats) {
+            liveStatsCache = data.stats;
+          }
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('whiskytix:catalog-updated', { detail: data }));
+          }
+          return data.items;
         }
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('whiskytix:catalog-updated', { detail: data }));
-        }
-        return data.items;
       }
+    } catch (err) {
+      console.warn('[FestivalCatalog] Kon live catalogus niet ophalen:', err);
     }
-  } catch (err) {
-    console.warn('[FestivalCatalog] Kon live catalogus niet ophalen:', err);
-  } finally {
-    isFetchingCatalog = false;
-  }
+    return liveCatalogCache || FESTIVAL_CATALOG;
+  };
 
-  return liveCatalogCache || FESTIVAL_CATALOG;
+  inFlightClientFetch = runFetch().finally(() => {
+    inFlightClientFetch = null;
+  });
+
+  return inFlightClientFetch;
 }
 
 export function getLiveStats(): Record<'gent' | 'denhaag' | 'amsterdam', CityCatalogStats> | null {
@@ -504,13 +512,19 @@ export function useLiveCatalog(city?: 'gent' | 'denhaag' | 'amsterdam' | 'all') 
       setStats(e.detail?.stats || getLiveStats());
     };
 
+    const handleFocus = () => {
+      fetchLiveCatalog(false);
+    };
+
     if (typeof window !== 'undefined') {
       window.addEventListener('whiskytix:catalog-updated', handleUpdate);
+      window.addEventListener('focus', handleFocus);
     }
     return () => {
       isMounted = false;
       if (typeof window !== 'undefined') {
         window.removeEventListener('whiskytix:catalog-updated', handleUpdate);
+        window.removeEventListener('focus', handleFocus);
       }
     };
   }, [city]);
