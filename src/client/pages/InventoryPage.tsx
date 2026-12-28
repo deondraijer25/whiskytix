@@ -212,14 +212,18 @@ export const InventoryPage: React.FC = () => {
   const activeFestival = INITIAL_FESTIVALS.find((f: any) => f.id === effectiveCity);
   const cityTheme = getCityTheme(effectiveCity);
 
-  const fetchLiveInventory = async (targetEnv?: 'test' | 'live') => {
+  const fetchLiveInventory = async (targetEnv?: 'test' | 'live', forceRefresh = false) => {
     const activeEnv = targetEnv || mollieEnv;
     setLoading(true);
     try {
       const [catalogRes, ordersRes] = await Promise.all([
-        fetch(`/api/catalog?city=${effectiveCity}`),
-        fetch(`/api/admin/orders?city=${effectiveCity}&env=${activeEnv}`),
+        fetch(`/api/catalog?city=${effectiveCity}${forceRefresh ? '&refresh=true' : ''}`, { cache: 'no-store' }),
+        fetch(`/api/admin/orders?city=${effectiveCity}&env=${activeEnv}`, { cache: 'no-store' }),
       ]);
+      if (forceRefresh) {
+        setCapacityOverrides({});
+        setSoldOutOverrides({});
+      }
 
       const catalogData = catalogRes.ok ? await catalogRes.json() : { items: [] };
       const ordersData = ordersRes.ok ? await ordersRes.json() : { orders: [] };
@@ -359,7 +363,13 @@ export const InventoryPage: React.FC = () => {
     setActiveSectionFilter('all');
     setSearchQuery('');
     setExpandedBookingsId(null);
-    fetchLiveInventory(mollieEnv);
+    fetchLiveInventory(mollieEnv, false);
+
+    const handleFocus = () => {
+      fetchLiveInventory(mollieEnv, false);
+    };
+    window.addEventListener('focus', handleFocus);
+    return () => window.removeEventListener('focus', handleFocus);
   }, [effectiveCity, mollieEnv]);
 
   const enrichedItems = useMemo(() => {
@@ -490,7 +500,7 @@ export const InventoryPage: React.FC = () => {
 
         <div className="flex items-center gap-2.5 flex-wrap">
           <button
-            onClick={() => fetchLiveInventory(mollieEnv)}
+            onClick={() => fetchLiveInventory(mollieEnv, true)}
             disabled={loading}
             className="px-3 py-1.5 rounded border-2 border-[#1D1C1A] bg-[#FAF7F2] hover:bg-[#EFE9DF] text-xs font-extrabold text-[#1D1C1A] flex items-center gap-1.5 shadow-[2px_2px_0px_rgba(29,28,26,0.9)] disabled:opacity-50"
           >

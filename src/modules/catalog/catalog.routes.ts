@@ -11,8 +11,10 @@ export async function registerCatalogRoutes(server: FastifyInstance): Promise<vo
       const query = (request.query || {}) as { city?: string; refresh?: string };
       const forceRefresh = query.refresh === 'true' || query.refresh === '1';
       const result = await GhlCatalogService.getCatalog(query.city, forceRefresh);
-      if (!forceRefresh) {
-        reply.header('Cache-Control', 'public, s-maxage=8, stale-while-revalidate=25');
+      if (forceRefresh) {
+        reply.header('Cache-Control', 'no-store, no-cache, must-revalidate');
+      } else {
+        reply.header('Cache-Control', 'public, s-maxage=5, stale-while-revalidate=10');
       }
       return reply.send(result);
     } catch (err: any) {
@@ -103,8 +105,10 @@ export async function registerCatalogRoutes(server: FastifyInstance): Promise<vo
       const query = (request.query || {}) as { city?: string; refresh?: string };
       const forceRefresh = query.refresh === 'true' || query.refresh === '1';
       const result = await GhlCatalogService.getStands(query.city, forceRefresh);
-      if (!forceRefresh) {
-        reply.header('Cache-Control', 'public, s-maxage=10, stale-while-revalidate=30');
+      if (forceRefresh) {
+        reply.header('Cache-Control', 'no-store, no-cache, must-revalidate');
+      } else {
+        reply.header('Cache-Control', 'public, s-maxage=5, stale-while-revalidate=10');
       }
       return reply.send(result);
     } catch (err: any) {
